@@ -58,4 +58,16 @@ export const requireSuperAdmin = (req: Request, _res: Response, next: NextFuncti
   next();
 };
 
+/**
+ * Block platform super-admins from mutating content. Super-admins are operators,
+ * not content editors: they manage orgs and users but cannot create or edit
+ * videos/projects. Read (GET/HEAD) stays allowed so they can still inspect.
+ */
+export const denySuperAdminWrite = (req: Request, _res: Response, next: NextFunction) => {
+  if (req.user?.isSuperAdmin && req.method !== 'GET' && req.method !== 'HEAD') {
+    return next(new HttpError(403, 'Platform super-admins cannot create or edit content. Use a tenant account.'));
+  }
+  next();
+};
+
 export const hasRole = (u: AuthUser, min: Role) => rank[u.role] >= rank[min];

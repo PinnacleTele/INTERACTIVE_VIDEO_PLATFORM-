@@ -35,6 +35,17 @@ function Protected({ children }: { children: JSX.Element }) {
   return children;
 }
 
+/**
+ * Content-authoring routes (interactive-video editor, media, branching...) are
+ * for org roles only. Platform super-admins are operators and get redirected to
+ * their console, so even a hand-typed URL can't open the video editor for them.
+ */
+function TenantContent({ children }: { children: JSX.Element }) {
+  const user = useAppSelector((s) => s.auth.user);
+  if (user?.isSuperAdmin) return <Navigate to="/admin" replace />;
+  return children;
+}
+
 export default function App() {
   const dispatch = useAppDispatch();
   const token = useAppSelector((s) => s.auth.token);
@@ -55,15 +66,15 @@ export default function App() {
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/watch/:slug" element={<WatchPage mode="public" />} />
             <Route path="/embed/:slug" element={<WatchPage mode="embed" />} />
-            <Route path="/projects/:id/edit" element={<Protected><EditorPage /></Protected>} />
+            <Route path="/projects/:id/edit" element={<Protected><TenantContent><EditorPage /></TenantContent></Protected>} />
             <Route element={<Protected><AppLayout /></Protected>}>
               <Route path="/dashboard" element={<DashboardPage />} />
-              <Route path="/videos" element={<VideoLibraryPage />} />
-              <Route path="/projects" element={<ProjectsPage />} />
-              <Route path="/projects/:id/analytics" element={<ProjectAnalyticsPage />} />
-              <Route path="/map" element={<BranchingMapPage />} />
-              <Route path="/resources" element={<ResourcesPage />} />
-              <Route path="/tags" element={<TagsPage />} />
+              <Route path="/videos" element={<TenantContent><VideoLibraryPage /></TenantContent>} />
+              <Route path="/projects" element={<TenantContent><ProjectsPage /></TenantContent>} />
+              <Route path="/projects/:id/analytics" element={<TenantContent><ProjectAnalyticsPage /></TenantContent>} />
+              <Route path="/map" element={<TenantContent><BranchingMapPage /></TenantContent>} />
+              <Route path="/resources" element={<TenantContent><ResourcesPage /></TenantContent>} />
+              <Route path="/tags" element={<TenantContent><TagsPage /></TenantContent>} />
               <Route path="/users" element={<UsersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
             </Route>

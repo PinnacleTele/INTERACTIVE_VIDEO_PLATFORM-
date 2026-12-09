@@ -18,13 +18,16 @@ import { logout } from '../store/authSlice';
 import { useColorMode } from '../App';
 
 const DRAWER = 240;
+// `content: true` marks the video-authoring surface (interactive videos, media,
+// branching, etc). Platform super-admins are operators, not content editors, so
+// these are hidden from them — only org roles (owner/admin/editor/viewer) get them.
 const NAV = [
   { to: '/dashboard', label: 'Dashboard', icon: <DashboardIcon /> },
-  { to: '/videos', label: 'Video Library', icon: <VideoLibraryIcon /> },
-  { to: '/projects', label: 'Interactive Videos', icon: <SmartDisplayIcon /> },
-  { to: '/map', label: 'Branching Map', icon: <AccountTreeIcon /> },
-  { to: '/resources', label: 'Resources', icon: <PermMediaIcon /> },
-  { to: '/tags', label: 'Tags', icon: <LocalOfferIcon /> },
+  { to: '/videos', label: 'Video Library', icon: <VideoLibraryIcon />, content: true },
+  { to: '/projects', label: 'Interactive Videos', icon: <SmartDisplayIcon />, content: true },
+  { to: '/map', label: 'Branching Map', icon: <AccountTreeIcon />, content: true },
+  { to: '/resources', label: 'Resources', icon: <PermMediaIcon />, content: true },
+  { to: '/tags', label: 'Tags', icon: <LocalOfferIcon />, content: true },
   { to: '/users', label: 'Team', icon: <GroupIcon /> },
   { to: '/settings', label: 'Settings', icon: <SettingsIcon /> },
 ];
@@ -51,7 +54,7 @@ export default function AppLayout() {
       </Toolbar>
       <Divider />
       <List sx={{ px: 1, flex: 1 }}>
-        {NAV.map((n) => (
+        {NAV.filter((n) => !(user?.isSuperAdmin && n.content)).map((n) => (
           <ListItemButton key={n.to} component={RouterLink} to={n.to} selected={loc.pathname.startsWith(n.to)} onClick={() => setOpen(false)} sx={{ borderRadius: 2, mb: 0.5 }}>
             <ListItemIcon sx={{ minWidth: 38 }}>{n.icon}</ListItemIcon>
             <ListItemText primary={n.label} primaryTypographyProps={{ fontSize: 14, fontWeight: 500 }} />

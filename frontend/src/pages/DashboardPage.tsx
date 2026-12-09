@@ -15,6 +15,7 @@ import { api } from '../api/client';
 import type { Project, Video } from '../api/types';
 import PageHeader from '../components/PageHeader';
 import StatCard from './StatCard';
+import { useAppSelector } from '../store';
 
 interface Dash {
   totals: { videos: number; projects: number; published: number; views: number; interactions: number; clicks: number; quizAnswers: number };
@@ -35,13 +36,14 @@ const kindIcon = (k: string) => (k === 'upload' ? <CloudUploadIcon /> : k === 'p
 export default function DashboardPage() {
   const [d, setD] = useState<Dash | null>(null);
   const nav = useNavigate();
+  const isSuperAdmin = useAppSelector((s) => s.auth.user?.isSuperAdmin);
   useEffect(() => { api.get('/analytics/dashboard').then((r) => setD(r.data)); }, []);
   if (!d) return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>;
   const t = d.totals;
   return (
     <>
       <PageHeader title="Dashboard" subtitle="How your interactive videos are doing"
-        actions={<><Button variant="outlined" startIcon={<CloudUploadIcon />} onClick={() => nav('/videos?upload=1')}>Upload video</Button><Button variant="contained" startIcon={<AddIcon />} onClick={() => nav('/projects?new=1')}>New interactive video</Button></>} />
+        actions={isSuperAdmin ? undefined : <><Button variant="outlined" startIcon={<CloudUploadIcon />} onClick={() => nav('/videos?upload=1')}>Upload video</Button><Button variant="contained" startIcon={<AddIcon />} onClick={() => nav('/projects?new=1')}>New interactive video</Button></>} />
       <Grid container spacing={2} sx={{ mb: 2 }}>
         <Grid item xs={12} sm={6} lg={2}><StatCard label="Uploaded videos" value={t.videos} icon={<VideoLibraryIcon />} color="#3f51e0" /></Grid>
         <Grid item xs={12} sm={6} lg={2}><StatCard label="Interactive videos" value={t.projects} icon={<SmartDisplayIcon />} color="#00897b" /></Grid>

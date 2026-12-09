@@ -6,12 +6,17 @@ import { slugify } from './lib/util';
 /** Creates a demo organization + owner account the first time the database is empty. */
 export async function seed() {
   if ((await prisma.user.count()) > 0) {
-    // Non-empty DB: make sure the configured admin account is a platform super-admin
-    // (promotes the existing owner on upgrades that introduced the isSuperAdmin flag).
-    const existing = await prisma.user.findUnique({ where: { email: config.seedAdminEmail.toLowerCase() } });
-    if (existing && !existing.isSuperAdmin) {
-      await prisma.user.update({ where: { id: existing.id }, data: { isSuperAdmin: true } });
-      console.log(`Promoted ${existing.email} to platform super-admin`);
+    // Non-empty DB: guarantee the platform has a super-admin, but never create a
+    // second one. Only bootstrap the configured admin when NO super-admin exists
+    // yet (e.g. upgrading a DB from before the isSuperAdmin flag). Once a
+    // super-admin is in place, leave the super-admin set alone.
+    const superAdmins = await prisma.user.count({ where: { isSuperAdmin: true } });
+    if (superAdmins === 0) {
+      const existing = await prisma.user.findUnique({ where: { email: config.seedAdminEmail.toLowerCase() } });
+      if (existing) {
+        await prisma.user.update({ where: { id: existing.id }, data: { isSuperAdmin: true } });
+        console.log(`Promoted ${existing.email} to platform super-admin`);
+      }
     }
     return;
   }

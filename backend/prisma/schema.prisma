@@ -25,6 +25,8 @@ model Organization {
   name      String
   slug      String   @unique
   settings  Json     @default("{}")
+  /// when true, the tenant is frozen: its users (except platform super-admins) cannot sign in or use the API
+  suspended Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -43,6 +45,8 @@ model User {
   passwordHash   String
   role           Role         @default(EDITOR)
   active         Boolean      @default(true)
+  /// platform operator: can manage every organization and user across all tenants (above org roles)
+  isSuperAdmin   Boolean      @default(false)
   color          String       @default("#1976d2")
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)

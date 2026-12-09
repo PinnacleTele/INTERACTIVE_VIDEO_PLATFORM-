@@ -5,10 +5,19 @@ import { slugify } from './lib/util';
 
 /** Creates a demo organization + owner account the first time the database is empty. */
 export async function seed() {
-  if ((await prisma.user.count()) > 0) return;
+  if ((await prisma.user.count()) > 0) {
+    // Non-empty DB: make sure the configured admin account is a platform super-admin
+    // (promotes the existing owner on upgrades that introduced the isSuperAdmin flag).
+    const existing = await prisma.user.findUnique({ where: { email: config.seedAdminEmail.toLowerCase() } });
+    if (existing && !existing.isSuperAdmin) {
+      await prisma.user.update({ where: { id: existing.id }, data: { isSuperAdmin: true } });
+      console.log(`Promoted ${existing.email} to platform super-admin`);
+    }
+    return;
+  }
   const org = await prisma.organization.create({ data: { name: config.seedOrgName, slug: slugify(config.seedOrgName) } });
   await prisma.user.create({
-    data: { name: 'Admin', email: config.seedAdminEmail.toLowerCase(), passwordHash: await bcrypt.hash(config.seedAdminPassword, 10), role: 'OWNER', organizationId: org.id },
+    data: { name: 'Admin', email: config.seedAdminEmail.toLowerCase(), passwordHash: await bcrypt.hash(config.seedAdminPassword, 10), role: 'OWNER', isSuperAdmin: true, organizationId: org.id },
   });
   const tags = [
     { key: 'intro', label: 'Intro', color: '#4caf50' },

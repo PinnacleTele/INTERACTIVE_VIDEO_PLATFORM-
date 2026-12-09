@@ -12,6 +12,7 @@ import GroupIcon from '@mui/icons-material/Group';
 import SettingsIcon from '@mui/icons-material/Settings';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
 import LightModeIcon from '@mui/icons-material/LightMode';
+import ShieldIcon from '@mui/icons-material/Shield';
 import { useAppDispatch, useAppSelector } from '../store';
 import { logout } from '../store/authSlice';
 import { useColorMode } from '../App';
@@ -57,6 +58,16 @@ export default function AppLayout() {
           </ListItemButton>
         ))}
       </List>
+      {user?.isSuperAdmin && (
+        <Box sx={{ p: 1 }}>
+          <Divider sx={{ mb: 1 }} />
+          <ListItemButton component={RouterLink} to="/admin" onClick={() => setOpen(false)}
+            sx={{ borderRadius: 2, bgcolor: 'rgba(244,63,94,0.08)', color: '#e11d48', '&:hover': { bgcolor: 'rgba(244,63,94,0.16)' } }}>
+            <ListItemIcon sx={{ minWidth: 38, color: '#e11d48' }}><ShieldIcon /></ListItemIcon>
+            <ListItemText primary="Platform Admin" secondary="Manage all tenants" primaryTypographyProps={{ fontSize: 14, fontWeight: 700 }} secondaryTypographyProps={{ fontSize: 11 }} />
+          </ListItemButton>
+        </Box>
+      )}
     </Box>
   );
 

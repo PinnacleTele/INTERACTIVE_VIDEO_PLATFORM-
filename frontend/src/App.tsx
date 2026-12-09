@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from './store';
 import { loadMe } from './store/authSlice';
 import { NotifyProvider } from './components/Notify';
 import AppLayout from './components/AppLayout';
+import AdminLayout from './components/AdminLayout';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import DashboardPage from './pages/DashboardPage';
@@ -17,6 +18,9 @@ import TagsPage from './pages/TagsPage';
 import UsersPage from './pages/UsersPage';
 import SettingsPage from './pages/SettingsPage';
 import ProjectAnalyticsPage from './pages/ProjectAnalyticsPage';
+import AdminDashboardPage from './pages/admin/AdminDashboardPage';
+import AdminOrganizationsPage from './pages/admin/AdminOrganizationsPage';
+import AdminUsersPage from './pages/admin/AdminUsersPage';
 import EditorPage from './editor/EditorPage';
 import WatchPage from './pages/WatchPage';
 
@@ -62,6 +66,11 @@ export default function App() {
               <Route path="/tags" element={<TagsPage />} />
               <Route path="/users" element={<UsersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+            </Route>
+            <Route element={<Protected><AdminLayout /></Protected>}>
+              <Route path="/admin" element={<AdminDashboardPage />} />
+              <Route path="/admin/organizations" element={<AdminOrganizationsPage />} />
+              <Route path="/admin/users" element={<AdminUsersPage />} />
             </Route>
             <Route path="*" element={<Navigate to={token ? '/dashboard' : '/login'} replace />} />
           </Routes>

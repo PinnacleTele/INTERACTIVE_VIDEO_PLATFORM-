@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from './store';
 import { loadMe } from './store/authSlice';
 import { NotifyProvider } from './components/Notify';
 import AppLayout from './components/AppLayout';
+import AdminLayout from './components/AdminLayout';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import DashboardPage from './pages/DashboardPage';
@@ -17,6 +18,9 @@ import TagsPage from './pages/TagsPage';
 import UsersPage from './pages/UsersPage';
 import SettingsPage from './pages/SettingsPage';
 import ProjectAnalyticsPage from './pages/ProjectAnalyticsPage';
+import AdminDashboardPage from './pages/admin/AdminDashboardPage';
+import AdminOrganizationsPage from './pages/admin/AdminOrganizationsPage';
+import AdminUsersPage from './pages/admin/AdminUsersPage';
 import EditorPage from './editor/EditorPage';
 import WatchPage from './pages/WatchPage';
 
@@ -28,6 +32,17 @@ function Protected({ children }: { children: JSX.Element }) {
   const loc = useLocation();
   if (!token) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
   if (!user || status === 'loading') return <Box sx={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center' }}><CircularProgress /></Box>;
+  return children;
+}
+
+/**
+ * Content-authoring routes (interactive-video editor, media, branching...) are
+ * for org roles only. Platform super-admins are operators and get redirected to
+ * their console, so even a hand-typed URL can't open the video editor for them.
+ */
+function TenantContent({ children }: { children: JSX.Element }) {
+  const user = useAppSelector((s) => s.auth.user);
+  if (user?.isSuperAdmin) return <Navigate to="/admin" replace />;
   return children;
 }
 
@@ -51,17 +66,22 @@ export default function App() {
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/watch/:slug" element={<WatchPage mode="public" />} />
             <Route path="/embed/:slug" element={<WatchPage mode="embed" />} />
-            <Route path="/projects/:id/edit" element={<Protected><EditorPage /></Protected>} />
+            <Route path="/projects/:id/edit" element={<Protected><TenantContent><EditorPage /></TenantContent></Protected>} />
             <Route element={<Protected><AppLayout /></Protected>}>
               <Route path="/dashboard" element={<DashboardPage />} />
-              <Route path="/videos" element={<VideoLibraryPage />} />
-              <Route path="/projects" element={<ProjectsPage />} />
-              <Route path="/projects/:id/analytics" element={<ProjectAnalyticsPage />} />
-              <Route path="/map" element={<BranchingMapPage />} />
-              <Route path="/resources" element={<ResourcesPage />} />
-              <Route path="/tags" element={<TagsPage />} />
+              <Route path="/videos" element={<TenantContent><VideoLibraryPage /></TenantContent>} />
+              <Route path="/projects" element={<TenantContent><ProjectsPage /></TenantContent>} />
+              <Route path="/projects/:id/analytics" element={<TenantContent><ProjectAnalyticsPage /></TenantContent>} />
+              <Route path="/map" element={<TenantContent><BranchingMapPage /></TenantContent>} />
+              <Route path="/resources" element={<TenantContent><ResourcesPage /></TenantContent>} />
+              <Route path="/tags" element={<TenantContent><TagsPage /></TenantContent>} />
               <Route path="/users" element={<UsersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+            </Route>
+            <Route element={<Protected><AdminLayout /></Protected>}>
+              <Route path="/admin" element={<AdminDashboardPage />} />
+              <Route path="/admin/organizations" element={<AdminOrganizationsPage />} />
+              <Route path="/admin/users" element={<AdminUsersPage />} />
             </Route>
             <Route path="*" element={<Navigate to={token ? '/dashboard' : '/login'} replace />} />
           </Routes>

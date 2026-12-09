@@ -8,9 +8,9 @@ import { slugify, randomSlug } from '../lib/util';
 
 const r = Router();
 
-export const publicUser = (u: { id: string; email: string; name: string; role: string; color: string; organizationId: string; active: boolean; createdAt: Date; lastLoginAt: Date | null }) => ({
+export const publicUser = (u: { id: string; email: string; name: string; role: string; color: string; organizationId: string; active: boolean; isSuperAdmin: boolean; createdAt: Date; lastLoginAt: Date | null }) => ({
   id: u.id, email: u.email, name: u.name, role: u.role, color: u.color, organizationId: u.organizationId,
-  active: u.active, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt,
+  active: u.active, isSuperAdmin: u.isSuperAdmin, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt,
 });
 
 r.post('/register', ah(async (req, res) => {
@@ -36,6 +36,7 @@ r.post('/login', ah(async (req, res) => {
   const user = await prisma.user.findUnique({ where: { email: body.email.toLowerCase() }, include: { organization: true } });
   if (!user || !(await bcrypt.compare(body.password, user.passwordHash))) throw new HttpError(401, 'Invalid email or password');
   if (!user.active) throw new HttpError(403, 'Account is deactivated');
+  if (user.organization.suspended && !user.isSuperAdmin) throw new HttpError(403, 'This organization has been suspended');
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   res.json({ token: signToken(user), user: publicUser(user), organization: user.organization });
 }));

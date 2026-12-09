@@ -2,9 +2,25 @@ export type Role = 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER';
 
 export interface User {
   id: string; email: string; name: string; role: Role; color: string; organizationId: string;
-  active: boolean; createdAt: string; lastLoginAt: string | null;
+  active: boolean; isSuperAdmin: boolean; createdAt: string; lastLoginAt: string | null;
 }
-export interface Organization { id: string; name: string; slug: string; settings: Record<string, unknown>; createdAt: string }
+export interface Organization { id: string; name: string; slug: string; settings: Record<string, unknown>; suspended?: boolean; createdAt: string }
+
+// ---- Platform super-admin console ----
+export interface OrgSummary {
+  id: string; name: string; slug: string; suspended: boolean; createdAt: string; updatedAt: string;
+  counts: { users: number; videos: number; projects: number; resources: number };
+}
+export interface OrgDetail extends OrgSummary { users: User[] }
+export interface AdminUser extends User { organization: { id: string; name: string; slug: string; suspended: boolean } }
+export interface PlatformStats {
+  totals: {
+    organizations: number; suspended: number; activeOrganizations: number;
+    users: number; superAdmins: number; videos: number; projects: number;
+    published: number; resources: number; events: number; storageBytes: number;
+  };
+  recentOrganizations: OrgSummary[];
+}
 
 export interface Video {
   id: string; title: string; description: string; originalName: string; mimeType: string;

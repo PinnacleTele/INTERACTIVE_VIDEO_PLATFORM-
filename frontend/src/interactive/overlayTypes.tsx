@@ -51,7 +51,14 @@ export interface OverlayTypeDef {
   inlineText?: string;
 }
 
-const SHAPES = ['none', 'rectangle', 'rounded', 'pill', 'circle', 'bubble'];
+const SHAPES = [
+  { value: 'none', label: 'Plain text (no shape)' }, { value: 'rectangle', label: 'Rectangle' }, { value: 'rounded', label: 'Rounded rectangle' },
+  { value: 'pill', label: 'Pill' }, { value: 'circle', label: 'Circle' }, { value: 'speechBubble', label: 'Speech bubble' },
+  { value: 'cloud', label: 'Cloud' }, { value: 'arrow', label: 'Block arrow' },
+];
+const DIR_LABEL: Record<string, string> = { downLeft: 'Down left', down: 'Down', downRight: 'Down right', left: 'Left', right: 'Right', upLeft: 'Up left', up: 'Up', upRight: 'Up right', none: 'None' };
+const dirs = (list: string[]) => list.map((d) => ({ value: d, label: DIR_LABEL[d] ?? d }));
+const isShape = (a: Record<string, any>, ...names: string[]) => names.includes(a.shape === 'bubble' ? 'speechBubble' : a.shape);
 const ALIGN = ['left', 'center', 'right'];
 const FONTS = ['inherit', 'Roboto, sans-serif', 'Georgia, serif', '"Courier New", monospace', 'Impact, sans-serif', '"Trebuchet MS", sans-serif'];
 
@@ -67,14 +74,20 @@ export const OVERLAY_TYPES: OverlayTypeDef[] = [
   {
     type: 'text', label: 'Text', category: 'Basic', icon: <TextFieldsIcon />, description: 'Rich text: titles, captions, callouts, labels.',
     size: { width: 34, height: 16 }, inlineText: 'text',
-    defaults: { text: '<p><strong>Your text here</strong></p>', fontSize: 5, textColor: '#ffffff', backgroundColor: 'rgba(0,0,0,0.6)', shape: 'rounded', align: 'center', padding: 2, fontFamily: 'inherit', shadow: false, autoSize: false },
+    defaults: { title: '', text: '<p><strong>Your text here</strong></p>', fontSize: 5, textColor: '#ffffff', titleColor: '', backgroundColor: 'rgba(0,0,0,0.6)', shape: 'rounded', direction: 'downLeft', radius: 12, align: 'center', padding: 2, fontFamily: 'inherit', shadow: false, autoSize: false, borderWidth: 0, borderColor: '#000000' },
     fields: [
+      { key: 'title', label: 'Title (optional)', kind: 'text' },
       { key: 'text', label: 'Text', kind: 'richtext' },
-      ...textStyleFields,
       { key: 'shape', label: 'Shape', kind: 'select', options: SHAPES },
-      { key: 'padding', label: 'Padding', kind: 'slider', min: 0, max: 10, step: 0.5 },
-      { key: 'borderColor', label: 'Border color', kind: 'color' },
-      { key: 'borderWidth', label: 'Border width (px)', kind: 'slider', min: 0, max: 12, step: 1 },
+      { key: 'direction', label: 'Tail points', kind: 'select', options: dirs(['downLeft', 'down', 'downRight', 'left', 'right', 'upLeft', 'up', 'upRight']), when: (a) => isShape(a, 'speechBubble') },
+      { key: 'direction', label: 'Trailing puffs', kind: 'select', options: dirs(['downLeft', 'down', 'downRight', 'left', 'right', 'upLeft', 'up', 'upRight', 'none']), when: (a) => isShape(a, 'cloud') },
+      { key: 'direction', label: 'Arrow points', kind: 'select', options: dirs(['right', 'left', 'up', 'down']), when: (a) => isShape(a, 'arrow'), help: 'Other directions: rotate the overlay (Layout tab or the rotate handle).' },
+      { key: 'radius', label: 'Corner radius (px)', kind: 'slider', min: 0, max: 60, step: 1, when: (a) => isShape(a, 'rounded', 'speechBubble') },
+      ...textStyleFields,
+      { key: 'titleColor', label: 'Title color', kind: 'color', when: (a) => !!a.title },
+      { key: 'padding', label: 'Padding', kind: 'slider', min: 0, max: 10, step: 0.5, when: (a) => a.shape !== 'none' },
+      { key: 'borderColor', label: 'Outline color', kind: 'color', when: (a) => a.shape !== 'none' },
+      { key: 'borderWidth', label: 'Outline width (px)', kind: 'slider', min: 0, max: 12, step: 1, when: (a) => a.shape !== 'none' },
       { key: 'shadow', label: 'Drop shadow', kind: 'switch' },
     ],
   },
@@ -192,10 +205,18 @@ export const OVERLAY_TYPES: OverlayTypeDef[] = [
     fields: [{ key: 'src', label: 'PDF', kind: 'resource', resourceType: 'pdf' }],
   },
   {
-    type: 'youtube', label: 'YouTube', category: 'Embed', icon: <YouTubeIcon />, description: 'An embedded YouTube video.',
-    size: { width: 40, height: 40 },
-    defaults: { url: '', start: 0, autoplay: false },
-    fields: [{ key: 'url', label: 'YouTube URL', kind: 'url' }, { key: 'start', label: 'Start at (s)', kind: 'number' }, { key: 'autoplay', label: 'Autoplay (muted)', kind: 'switch' }],
+    type: 'youtube', label: 'Link / YouTube', category: 'Embed', icon: <YouTubeIcon />, description: 'A clickable link to any website or YouTube video; it opens in a new tab.',
+    size: { width: 30, height: 14 },
+    defaults: { url: '', name: '', display: 'link', color: '#ffffff', textColor: '#111827', start: 0, autoplay: false },
+    fields: [
+      { key: 'url', label: 'URL', kind: 'url', help: 'Any website or YouTube link, e.g. https://youtube.com/watch?v=… or example.com' },
+      { key: 'name', label: 'Name (text shown on the video)', kind: 'text', help: 'Empty: the site name is shown.' },
+      { key: 'display', label: 'Show as', kind: 'select', options: [{ value: 'link', label: 'Link (opens the URL on click)' }, { value: 'embed', label: 'Video player inside the video (YouTube only)' }] },
+      { key: 'color', label: 'Background', kind: 'color', when: (a) => a.display !== 'embed' },
+      { key: 'textColor', label: 'Text color', kind: 'color', when: (a) => a.display !== 'embed' },
+      { key: 'start', label: 'Start at (s)', kind: 'number', when: (a) => a.display === 'embed' },
+      { key: 'autoplay', label: 'Autoplay (muted)', kind: 'switch', when: (a) => a.display === 'embed' },
+    ],
   },
   {
     type: 'vimeo', label: 'Vimeo', category: 'Embed', icon: <OndemandVideoIcon />, description: 'An embedded Vimeo video.',
@@ -253,6 +274,8 @@ export const OVERLAY_TYPES: OverlayTypeDef[] = [
       { key: 'suffix', label: 'Suffix', kind: 'text' },
       { key: 'style', label: 'Style', kind: 'select', options: ['count', 'roll'] },
       { key: 'duration', label: 'Duration (ms)', kind: 'number' },
+      { key: 'ease', label: 'Easing', kind: 'select', options: ['linear', 'easeOut', 'power2Out', 'power3Out', 'power4Out', 'expoOut', 'backOut', 'springQuick', 'bounceOut'] },
+      { key: 'weight', label: 'Font weight', kind: 'select', options: ['300', '400', '500', '600', '700', '800', '900'] },
       { key: 'color', label: 'Color', kind: 'color' },
       { key: 'fontSize', label: 'Font size (% of video height)', kind: 'slider', min: 2, max: 30, step: 0.5 },
       { key: 'align', label: 'Align', kind: 'select', options: ALIGN },
@@ -261,12 +284,16 @@ export const OVERLAY_TYPES: OverlayTypeDef[] = [
   {
     type: 'chart', label: 'Chart', category: 'Data', icon: <BarChartIcon />, description: 'Animated bar, line or donut chart or a progress ring.',
     size: { width: 36, height: 40 },
-    defaults: { chartType: 'bar', data: 'North: 42\nSouth: 28\nEast: 35\nWest: 19', title: 'Sales by region', color: '#2196f3', textColor: '#ffffff', duration: 1200, max: 100, backgroundColor: 'rgba(0,0,0,0.5)' },
+    defaults: { chartType: 'bar', data: 'North: 42\nSouth: 28\nEast: 35\nWest: 19', title: 'Sales by region', color: '#2196f3', textColor: '#ffffff', duration: 1200, max: 100, backgroundColor: 'rgba(0,0,0,0.5)', unit: '', showValues: true, highlight: -1, highlightColor: '#ffca28' },
     fields: [
-      { key: 'chartType', label: 'Chart type', kind: 'select', options: ['bar', 'line', 'donut', 'progress'] },
+      { key: 'chartType', label: 'Chart type', kind: 'select', options: [{ value: 'bar', label: 'Bar chart' }, { value: 'line', label: 'Line chart' }, { value: 'donut', label: 'Donut chart' }, { value: 'progress', label: 'Progress ring' }] },
       { key: 'title', label: 'Title', kind: 'text' },
-      { key: 'data', label: 'Data (one "Label: value" per line)', kind: 'textarea' },
-      { key: 'max', label: 'Max (progress)', kind: 'number', when: (a) => a.chartType === 'progress' },
+      { key: 'data', label: 'Data (one "Label: value" per line)', kind: 'textarea', help: 'The progress ring uses the first value.' },
+      { key: 'unit', label: 'Unit (after each value, e.g. %)', kind: 'text' },
+      { key: 'max', label: 'Max (progress)', kind: 'number', when: (a) => a.chartType === 'progress' || a.chartType === 'ring' },
+      { key: 'showValues', label: 'Show values', kind: 'switch' },
+      { key: 'highlight', label: 'Highlight item # (-1 = none, 0 = first)', kind: 'number', when: (a) => a.chartType !== 'progress' && a.chartType !== 'ring' },
+      { key: 'highlightColor', label: 'Highlight color', kind: 'color', when: (a) => Number(a.highlight ?? -1) >= 0 },
       { key: 'color', label: 'Color', kind: 'color' },
       { key: 'textColor', label: 'Text color', kind: 'color' },
       { key: 'backgroundColor', label: 'Background', kind: 'color' },

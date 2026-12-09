@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Box, Chip, IconButton, MenuItem, Slider, TextField, Tooltip, Typography } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
 import LockOpenIcon from '@mui/icons-material/LockOpen';
@@ -18,6 +18,8 @@ const ROW_H = 26;
 interface Props {
   duration: number;
   time: number;
+  playing: boolean;
+  videoRef: RefObject<HTMLVideoElement>;
   overlays: Overlay[];
   chapters: Chapter[];
   annotations: Annotation[];
@@ -30,9 +32,10 @@ interface Props {
 
 type DragKind = 'move' | 'start' | 'end';
 
-export default function Timeline({ duration, time, overlays, chapters, annotations, selected, selectedChapter, tags, onSeek, onSelectAnnotation }: Props) {
+export default function Timeline({ duration, time, playing, videoRef, overlays, chapters, annotations, selected, selectedChapter, tags, onSeek, onSelectAnnotation }: Props) {
   const dispatch = useAppDispatch();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const playheadRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const [zoom, setZoom] = useState(1);
   const [typeFilter, setTypeFilter] = useState('');
@@ -51,6 +54,24 @@ export default function Timeline({ duration, time, overlays, chapters, annotatio
   const pps = (Math.max(200, width) / dur) * zoom;
   const total = dur * pps;
   const x = (t: number) => t * pps;
+
+  // Playhead smoothness: position it by writing to the DOM directly, not through
+  // React state. While playing we read the real <video>.currentTime every animation
+  // frame (~60fps) so the bar glides, even though the React `time` state (which drives
+  // the heavy overlay/timeline re-render) is intentionally throttled to ~20fps.
+  const place = useCallback((t: number) => {
+    if (playheadRef.current) playheadRef.current.style.left = `${LABEL_W + t * pps}px`;
+  }, [pps]);
+  // Paused / seeking / zoom change: snap to the exact state time.
+  useEffect(() => { if (!playing) place(time); }, [time, playing, place]);
+  // Playing: 60fps rAF straight from the video element, bypassing React entirely.
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const loop = () => { const v = videoRef.current; if (v) place(v.currentTime); raf = requestAnimationFrame(loop); };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, place, videoRef]);
 
   const rows = useMemo(() => overlays
     .filter((o) => (!typeFilter || o.type === typeFilter) && (!tagFilter || o.tags.includes(tagFilter)))
@@ -220,8 +241,8 @@ export default function Timeline({ duration, time, overlays, chapters, annotatio
             </Box>
           ))}
           {rows.length === 0 && <Box sx={{ pl: `${LABEL_W + 12}px`, py: 2 }}><Typography variant="body2" color="text.secondary">No overlays yet. Add one from the left panel — it starts at the playhead.</Typography></Box>}
-          {/* playhead */}
-          <Box sx={{ position: 'absolute', top: 0, bottom: 0, left: LABEL_W + x(time), width: 2, bgcolor: '#ff4081', zIndex: 5, pointerEvents: 'none' }}>
+          {/* playhead — positioned via playheadRef (rAF while playing, exact when paused); sx left is only the first-paint fallback */}
+          <Box ref={playheadRef} sx={{ position: 'absolute', top: 0, bottom: 0, left: LABEL_W + x(time), width: 2, bgcolor: '#ff4081', zIndex: 5, pointerEvents: 'none' }}>
             <Box sx={{ position: 'absolute', top: 0, left: -5, width: 12, height: 12, bgcolor: '#ff4081', clipPath: 'polygon(0 0, 100% 0, 50% 100%)' }} />
           </Box>
         </Box>

@@ -344,7 +344,12 @@ export function FieldEditor({ field, attrs, onChange, refs, drawing, onToggleDra
     case 'color':
       return <ColorInput label={field.label} value={v ?? ''} onChange={set} />;
     case 'select':
-      return <TextField size="small" select label={field.label} value={v ?? ''} onChange={(e) => set(e.target.value)} fullWidth>{opts.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}</TextField>;
+      return (
+        <TextField size="small" select label={field.label} value={v === undefined || v === null ? '' : String(v)} helperText={field.help}
+          onChange={(e) => set(typeof v === 'number' && !isNaN(Number(e.target.value)) ? Number(e.target.value) : e.target.value)} fullWidth>
+          {opts.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+        </TextField>
+      );
     case 'switch':
       return <FormControlLabel control={<Switch size="small" checked={!!v} onChange={(e) => set(e.target.checked)} />} label={field.label} />;
     case 'resource':

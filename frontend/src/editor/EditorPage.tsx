@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  AppBar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, FormControlLabel,
+  AppBar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel,
   IconButton, Slider, Switch, Tab, Tabs, Toolbar, Tooltip, Typography,
+  Theme,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import UndoIcon from '@mui/icons-material/Undo';
@@ -36,15 +37,19 @@ import InteractivePlayer from '../interactive/InteractivePlayer';
 import { formatTime, uid } from '../interactive/utils';
 import ShareDialog from '../pages/ShareDialog';
 import EditorStage from './EditorStage';
+import { overlayFromDrop } from './addItems';
 import Timeline from './Timeline';
 import Inspector from './Inspector';
-import { AnnotationsPanel, ChaptersPanel, OverlaysPanel, SettingsPanel, TranscriptsPanel, VariablesPanel } from './panels';
+import { AddPanel, AnnotationsPanel, ChaptersPanel, OverlaysPanel, SettingsPanel, TranscriptsPanel, VariablesPanel } from './panels';
 import type { EditorRefs } from './controls';
 
 type PanelKey = 'overlays' | 'chapters' | 'annotations' | 'transcripts' | 'variables' | 'settings';
 
+/** Side panels are a soft tint in light mode, so white tiles and cards stand out on them. */
+const panelBg = (t: Theme) => (t.palette.mode === 'dark' ? t.palette.background.paper : '#f5f6fb');
+
 const PANELS: { key: PanelKey; label: string; icon: JSX.Element }[] = [
-  { key: 'overlays', label: 'Overlays', icon: <LayersIcon /> },
+  { key: 'overlays', label: 'Layers', icon: <LayersIcon /> },
   { key: 'chapters', label: 'Chapters', icon: <BookmarksIcon /> },
   { key: 'annotations', label: 'Annotations', icon: <CommentIcon /> },
   { key: 'transcripts', label: 'Transcripts', icon: <SubtitlesIcon /> },
@@ -99,9 +104,17 @@ export default function EditorPage() {
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- clock ---------- */
+  // Drive the playhead from rAF, but throttle the React state update to ~20fps.
+  // Updating `time` every frame (~60fps) reconciles the whole editor (stage,
+  // timeline, inspector, panels) 60×/second and makes playback stutter.
   useEffect(() => {
     let raf = 0;
-    const loop = () => { if (videoRef.current) setTime(videoRef.current.currentTime); raf = requestAnimationFrame(loop); };
+    let last = 0;
+    const loop = (ts: number) => {
+      const v = videoRef.current;
+      if (v && ts - last >= 50) { last = ts; setTime(v.currentTime); }
+      raf = requestAnimationFrame(loop);
+    };
     if (playing) raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [playing]);
@@ -247,10 +260,10 @@ export default function EditorPage() {
       ) : (
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
           {/* left rail */}
-          <Tabs orientation="vertical" value={panel} onChange={(_, v) => setPanel(v)} sx={{ borderRight: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', width: 76, '& .MuiTab-root': { minWidth: 0, minHeight: 64, fontSize: 10, px: 0.5 } }}>
+          <Tabs orientation="vertical" value={panel} onChange={(_, v) => setPanel(v)} sx={{ borderRight: '1px solid', borderColor: 'divider', bgcolor: panelBg, width: 76, '& .MuiTab-root': { minWidth: 0, minHeight: 64, fontSize: 10, px: 0.5 } }}>
             {PANELS.map((p) => <Tab key={p.key} value={p.key} icon={p.icon} label={p.label} />)}
           </Tabs>
-          <Box sx={{ width: 300, borderRight: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', overflow: 'auto' }}>
+          <Box sx={{ width: 280, borderRight: '1px solid', borderColor: 'divider', bgcolor: panelBg, overflow: 'auto' }}>
             {panel === 'overlays' && <OverlaysPanel refs={refs} overlays={doc.overlays} selected={selected} onSeek={seek} />}
             {panel === 'chapters' && <ChaptersPanel chapters={doc.chapters} refs={refs} onSeek={seek} selectedChapter={selectedChapter} />}
             {panel === 'annotations' && <AnnotationsPanel projectId={project.id} annotations={annotations} setAnnotations={setAnnotations} refs={refs} tags={tags} focusId={focusAnnotation} onSeek={seek} />}
@@ -264,6 +277,7 @@ export default function EditorPage() {
             <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
               {videoMissing && <Box sx={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', zIndex: 10, bgcolor: 'warning.main', color: '#000', px: 2, py: 0.5, borderRadius: 1 }}>Save to load the newly chosen video</Box>}
               <EditorStage ref={videoRef} video={video} overlays={doc.overlays} selected={selected} time={time} playing={playing} viewAs={viewAs} drawingFor={drawingFor} onTogglePlay={togglePlay}
+                onDropItem={(dt, at) => { const o = overlayFromDrop(dt, time, duration, doc.overlays.reduce((m, x) => Math.max(m, x.zIndex), -1) + 1, at); if (o) { dispatch(E.addOverlay(o)); setPanel('overlays'); } }}
                 onVideoEvents={{
                   onLoadedMetadata: () => { const v = videoRef.current!; setDuration(v.duration); },
                   onPlay: () => setPlaying(true),
@@ -290,33 +304,25 @@ export default function EditorPage() {
               window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
             }} sx={{ height: 5, cursor: 'row-resize', bgcolor: 'divider', '&:hover': { bgcolor: 'primary.main' } }} />
             <Box sx={{ height: timelineH }}>
-              <Timeline duration={duration} time={time} overlays={doc.overlays} chapters={doc.chapters} annotations={annotations} selected={selected} selectedChapter={selectedChapter} tags={tags}
+              <Timeline duration={duration} time={time} playing={playing} videoRef={videoRef} overlays={doc.overlays} chapters={doc.chapters} annotations={annotations} selected={selected} selectedChapter={selectedChapter} tags={tags}
                 onSeek={seek} onSelectAnnotation={(aid) => { setPanel('annotations'); setFocusAnnotation(aid); }} />
             </Box>
           </Box>
 
           {/* inspector */}
-          <Box sx={{ width: 340, borderLeft: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', overflow: 'hidden' }}>
+          <Box sx={{ width: 344, borderLeft: '1px solid', borderColor: 'divider', bgcolor: panelBg, overflow: 'hidden' }}>
             {selectedOverlay ? (
               <Inspector key={selectedOverlay.id} overlay={selectedOverlay} refs={refs} tags={tags} onSeek={seek} drawing={drawingFor === selectedOverlay.id}
                 onToggleDraw={() => setDrawingFor(drawingFor ? null : selectedOverlay.id)} />
             ) : (
-              <Box sx={{ p: 2.5 }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 700 }} gutterBottom>{selected.length > 1 ? `${selected.length} overlays selected` : 'Nothing selected'}</Typography>
-                {selected.length > 1 ? (
-                  <Button color="error" variant="outlined" onClick={() => dispatch(E.deleteOverlays(selected))}>Delete selected</Button>
-                ) : (
-                  <Typography variant="body2" color="text.secondary">Add an overlay from the left — it appears at the playhead. Click one on the video or in the timeline to edit it.</Typography>
+              <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+                {selected.length > 1 && (
+                  <Box sx={{ m: 2, mb: 0, p: 1.5, borderRadius: 2, border: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600, flex: 1 }}>{selected.length} overlays selected</Typography>
+                    <Button size="small" color="error" variant="outlined" onClick={() => dispatch(E.deleteOverlays(selected))}>Delete</Button>
+                  </Box>
                 )}
-                <Divider sx={{ my: 2 }} />
-                <Typography variant="overline" color="text.secondary">Shortcuts</Typography>
-                {[
-                  ['Space', 'Play / pause'], ['← →', 'Step a frame (Shift: 5 s)'], ['Arrows', 'Nudge selection (Shift: 5%)'], ['Shift+click', 'Add to selection'],
-                  ['Ctrl+C / V', 'Copy / paste at playhead'], ['Ctrl+D', 'Duplicate'], ['Del', 'Delete'], ['Ctrl+Z / Y', 'Undo / redo'], ['Ctrl+S', 'Save'],
-                  ['Shift while resizing', 'Keep proportions'], ['Alt while moving', 'No snapping'], ['Esc', 'Deselect'],
-                ].map(([k, d]) => (
-                  <Box key={k} sx={{ display: 'flex', justifyContent: 'space-between', py: 0.3 }}><Chip size="small" label={k} variant="outlined" /><Typography variant="caption">{d}</Typography></Box>
-                ))}
+                <Box sx={{ flex: 1, minHeight: 0 }}><AddPanel refs={refs} overlays={doc.overlays} /></Box>
               </Box>
             )}
           </Box>

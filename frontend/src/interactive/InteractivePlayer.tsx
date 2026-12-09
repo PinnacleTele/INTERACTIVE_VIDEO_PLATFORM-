@@ -124,12 +124,16 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
 
   useEffect(() => { t('VIEW'); }, [t]);
 
-  // rAF clock: smooth overlay animation while playing.
+  // rAF clock: drive overlay animation while playing, but throttle the React
+  // state update to ~20fps. Calling setTime every frame (~60fps) reconciles the
+  // whole player tree (every active overlay, cues, progress bar) 60×/second,
+  // which blocks the main thread and makes video playback stutter.
   useEffect(() => {
     let raf = 0;
-    const loop = () => {
+    let last = 0;
+    const loop = (ts: number) => {
       const v = videoRef.current;
-      if (v) setTime(v.currentTime);
+      if (v && ts - last >= 50) { last = ts; setTime(v.currentTime); }
       raf = requestAnimationFrame(loop);
     };
     if (playing) raf = requestAnimationFrame(loop);

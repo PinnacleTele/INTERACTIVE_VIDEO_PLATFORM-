@@ -104,9 +104,17 @@ export default function EditorPage() {
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- clock ---------- */
+  // Drive the playhead from rAF, but throttle the React state update to ~20fps.
+  // Updating `time` every frame (~60fps) reconciles the whole editor (stage,
+  // timeline, inspector, panels) 60×/second and makes playback stutter.
   useEffect(() => {
     let raf = 0;
-    const loop = () => { if (videoRef.current) setTime(videoRef.current.currentTime); raf = requestAnimationFrame(loop); };
+    let last = 0;
+    const loop = (ts: number) => {
+      const v = videoRef.current;
+      if (v && ts - last >= 50) { last = ts; setTime(v.currentTime); }
+      raf = requestAnimationFrame(loop);
+    };
     if (playing) raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [playing]);
@@ -296,7 +304,7 @@ export default function EditorPage() {
               window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
             }} sx={{ height: 5, cursor: 'row-resize', bgcolor: 'divider', '&:hover': { bgcolor: 'primary.main' } }} />
             <Box sx={{ height: timelineH }}>
-              <Timeline duration={duration} time={time} overlays={doc.overlays} chapters={doc.chapters} annotations={annotations} selected={selected} selectedChapter={selectedChapter} tags={tags}
+              <Timeline duration={duration} time={time} playing={playing} videoRef={videoRef} overlays={doc.overlays} chapters={doc.chapters} annotations={annotations} selected={selected} selectedChapter={selectedChapter} tags={tags}
                 onSeek={seek} onSelectAnnotation={(aid) => { setPanel('annotations'); setFocusAnnotation(aid); }} />
             </Box>
           </Box>

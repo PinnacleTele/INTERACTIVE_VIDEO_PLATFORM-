@@ -1,0 +1,338 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  AppBar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, FormControlLabel,
+  IconButton, Slider, Switch, Tab, Tabs, Toolbar, Tooltip, Typography,
+} from '@mui/material';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import UndoIcon from '@mui/icons-material/Undo';
+import RedoIcon from '@mui/icons-material/Redo';
+import SaveIcon from '@mui/icons-material/Save';
+import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import PauseIcon from '@mui/icons-material/Pause';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import EditIcon from '@mui/icons-material/Edit';
+import PublicIcon from '@mui/icons-material/Public';
+import ShareIcon from '@mui/icons-material/Share';
+import InsightsIcon from '@mui/icons-material/Insights';
+import LayersIcon from '@mui/icons-material/Layers';
+import BookmarksIcon from '@mui/icons-material/Bookmarks';
+import CommentIcon from '@mui/icons-material/Comment';
+import SubtitlesIcon from '@mui/icons-material/Subtitles';
+import DataObjectIcon from '@mui/icons-material/DataObject';
+import TuneIcon from '@mui/icons-material/Tune';
+import SkipPreviousIcon from '@mui/icons-material/SkipPrevious';
+import SkipNextIcon from '@mui/icons-material/SkipNext';
+import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import VolumeOffIcon from '@mui/icons-material/VolumeOff';
+import { AxiosError } from 'axios';
+import { api, errorMessage } from '../api/client';
+import type { Annotation, Overlay, PlayerData, Project, Subtitle, Tag } from '../api/types';
+import { useAppDispatch, useAppSelector } from '../store';
+import { E } from '../store/editorSlice';
+import { useNotify } from '../components/Notify';
+import { useCan } from '../components/hooks';
+import InteractivePlayer from '../interactive/InteractivePlayer';
+import { formatTime, uid } from '../interactive/utils';
+import ShareDialog from '../pages/ShareDialog';
+import EditorStage from './EditorStage';
+import Timeline from './Timeline';
+import Inspector from './Inspector';
+import { AnnotationsPanel, ChaptersPanel, OverlaysPanel, SettingsPanel, TranscriptsPanel, VariablesPanel } from './panels';
+import type { EditorRefs } from './controls';
+
+type PanelKey = 'overlays' | 'chapters' | 'annotations' | 'transcripts' | 'variables' | 'settings';
+
+const PANELS: { key: PanelKey; label: string; icon: JSX.Element }[] = [
+  { key: 'overlays', label: 'Overlays', icon: <LayersIcon /> },
+  { key: 'chapters', label: 'Chapters', icon: <BookmarksIcon /> },
+  { key: 'annotations', label: 'Annotations', icon: <CommentIcon /> },
+  { key: 'transcripts', label: 'Transcripts', icon: <SubtitlesIcon /> },
+  { key: 'variables', label: 'Variables', icon: <DataObjectIcon /> },
+  { key: 'settings', label: 'Settings', icon: <TuneIcon /> },
+];
+
+export default function EditorPage() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const dispatch = useAppDispatch();
+  const notify = useNotify();
+  const canEdit = useCan('EDITOR');
+  const { doc, dirty, selected, selectedChapter, past, future, baseVersion, clipboard } = useAppSelector((s) => s.editor);
+  const [project, setProject] = useState<Project | null>(null);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [subtitles, setSubtitles] = useState<Subtitle[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [projects, setProjects] = useState<{ id: string; title: string; publicSlug?: string }[]>([]);
+  const [panel, setPanel] = useState<PanelKey>('overlays');
+  const [preview, setPreview] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [share, setShare] = useState(false);
+  const [autosave, setAutosave] = useState(() => localStorage.getItem('ivp_autosave') !== '0');
+  const [viewAs, setViewAs] = useState<Record<string, string> | null>(null);
+  const [drawingFor, setDrawingFor] = useState<string | null>(null);
+  const [focusAnnotation, setFocusAnnotation] = useState<string | null>(null);
+  const [timelineH, setTimelineH] = useState(240);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [rate, setRate] = useState(1);
+
+  /* ---------- load ---------- */
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const [p, t, list] = await Promise.all([api.get(`/projects/${id}`), api.get('/tags'), api.get('/projects')]);
+        if (!live) return;
+        setProject(p.data); setAnnotations(p.data.annotations); setSubtitles(p.data.subtitles); setTags(t.data);
+        setProjects(list.data.filter((x: Project) => x.id !== id).map((x: Project) => ({ id: x.id, title: x.title, publicSlug: x.publicSlug })));
+        setDuration(p.data.video?.durationSec ?? 0);
+        dispatch(E.loadProject(p.data));
+      } catch (e) { notify(errorMessage(e), 'error'); nav('/projects'); }
+    })();
+    return () => { live = false; dispatch(E.resetEditor()); };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ---------- clock ---------- */
+  useEffect(() => {
+    let raf = 0;
+    const loop = () => { if (videoRef.current) setTime(videoRef.current.currentTime); raf = requestAnimationFrame(loop); };
+    if (playing) raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
+
+  const seek = useCallback((t: number) => {
+    const v = videoRef.current;
+    const tt = Math.max(0, Math.min(t, duration || t));
+    if (v) v.currentTime = tt;
+    setTime(tt);
+  }, [duration]);
+  const togglePlay = useCallback(() => { const v = videoRef.current; if (!v) return; if (v.paused) v.play().catch(() => undefined); else v.pause(); }, []);
+  useEffect(() => { if (videoRef.current) { videoRef.current.muted = muted; videoRef.current.playbackRate = rate; } }, [muted, rate]);
+
+  /* ---------- save ---------- */
+  const save = useCallback(async (force = false) => {
+    if (!doc || !id || saving || !canEdit) return;
+    setSaving(true);
+    try {
+      const { data } = await api.put(`/projects/${id}/content`, {
+        baseVersion, force, overlays: doc.overlays, chapters: doc.chapters,
+        meta: { title: doc.meta.title, description: doc.meta.description, videoId: doc.meta.videoId, settings: doc.meta.settings, variables: doc.meta.variables, customCss: doc.meta.customCss, tags: doc.meta.tags },
+      });
+      dispatch(E.markSaved(data));
+      setProject(data);
+      if (data.video?.durationSec && data.videoId !== project?.videoId) setDuration(data.video.durationSec);
+      setConflict(false);
+    } catch (e) {
+      if ((e as AxiosError).response?.status === 409) setConflict(true);
+      else notify(errorMessage(e, 'Save failed'), 'error');
+    } finally { setSaving(false); }
+  }, [doc, id, saving, baseVersion, dispatch, notify, project?.videoId, canEdit]);
+
+  useEffect(() => {
+    if (!autosave || !dirty || conflict) return;
+    const t = setTimeout(() => save(), 4000);
+    return () => clearTimeout(t);
+  }, [autosave, dirty, doc, save, conflict]);
+
+  useEffect(() => {
+    const h = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [dirty]);
+
+  /* ---------- keyboard ---------- */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
+      if (typing || preview) return;
+      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); dispatch(e.shiftKey ? E.redo() : E.undo()); }
+      else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); dispatch(E.redo()); }
+      else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); dispatch(E.selectAll()); }
+      else if (mod && e.key.toLowerCase() === 'c') { dispatch(E.copySelection()); }
+      else if (mod && e.key.toLowerCase() === 'v') {
+        if (!clipboard.length) return;
+        const minStart = Math.min(...clipboard.map((o) => o.start));
+        dispatch(E.pasteOverlays(clipboard.map((o) => ({ ...JSON.parse(JSON.stringify(o)), id: uid(), start: o.start - minStart + time, end: o.end - minStart + time, keyframes: o.keyframes.map((k) => ({ ...k, time: k.time - minStart + time })) }))));
+      } else if (mod && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        const sel = doc?.overlays.filter((o) => selected.includes(o.id)) ?? [];
+        dispatch(E.pasteOverlays(sel.map((o) => ({ ...JSON.parse(JSON.stringify(o)), id: uid(), x: o.x + 2, y: o.y + 2, name: `${o.name} copy` }))));
+      } else if (e.key === 'Delete' || e.key === 'Backspace') { if (selected.length) { e.preventDefault(); dispatch(E.deleteOverlays(selected)); } }
+      else if (e.key === 'Escape') { dispatch(E.select({ id: null })); setDrawingFor(null); }
+      else if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+      else if (e.key.startsWith('Arrow') && selected.length) {
+        e.preventDefault();
+        const st = e.shiftKey ? 5 : 0.5;
+        dispatch(E.moveOverlays({ ids: selected, dx: e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0, dy: e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0 }));
+      } else if (e.key === 'ArrowLeft') seek(time - (e.shiftKey ? 5 : 1 / 25));
+      else if (e.key === 'ArrowRight') seek(time + (e.shiftKey ? 5 : 1 / 25));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [save, preview, dispatch, clipboard, time, doc, selected, togglePlay, seek]);
+
+  const refs: EditorRefs = useMemo(() => ({
+    projects: projects.map((p) => ({ id: p.id, title: p.title })), overlays: doc?.overlays ?? [], variables: doc?.meta.variables ?? [], currentTime: time, duration,
+  }), [projects, doc?.overlays, doc?.meta.variables, time, duration]);
+
+  const selectedOverlay: Overlay | undefined = selected.length === 1 ? doc?.overlays.find((o) => o.id === selected[0]) : undefined;
+  useEffect(() => { if (drawingFor && selectedOverlay?.id !== drawingFor) setDrawingFor(null); }, [selectedOverlay?.id, drawingFor]);
+
+  const video = useMemo(() => {
+    if (!project || !doc) return null;
+    if (doc.meta.videoId === project.videoId) return project.video;
+    return null;
+  }, [project, doc]);
+
+  const playerData: PlayerData | null = useMemo(() => (doc && video ? {
+    id: project!.id, title: doc.meta.title, description: doc.meta.description, settings: doc.meta.settings, variables: doc.meta.variables, customCss: doc.meta.customCss,
+    video, overlays: doc.overlays, chapters: doc.chapters, subtitles, annotations, tags,
+    links: Object.fromEntries(projects.map((p) => [p.id, { slug: p.publicSlug ?? p.id, title: p.title }])),
+  } : null), [doc, video, project, subtitles, annotations, projects, tags]);
+
+  const publish = async () => {
+    if (dirty) await save();
+    try {
+      const { data } = await api.post(`/projects/${id}/${project?.status === 'PUBLISHED' ? 'unpublish' : 'publish'}`);
+      setProject(data); dispatch(E.markSaved(data));
+      notify(data.status === 'PUBLISHED' ? 'Published — share the link!' : 'Unpublished');
+      if (data.status === 'PUBLISHED') setShare(true);
+    } catch (e) { notify(errorMessage(e), 'error'); }
+  };
+
+  if (!doc || !project) return <Box sx={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CircularProgress /></Box>;
+
+  const videoMissing = doc.meta.videoId && doc.meta.videoId !== project.videoId;
+
+  return (
+    <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default', overflow: 'hidden' }}>
+      <AppBar position="static" color="inherit" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
+        <Toolbar variant="dense" sx={{ gap: 1 }}>
+          <Tooltip title="Back to interactive videos"><IconButton edge="start" onClick={() => nav('/projects')}><ArrowBackIcon /></IconButton></Tooltip>
+          <Typography variant="subtitle1" noWrap sx={{ fontWeight: 700, maxWidth: 320 }}>{doc.meta.title}</Typography>
+          <Chip size="small" label={project.status === 'PUBLISHED' ? 'Published' : 'Draft'} color={project.status === 'PUBLISHED' ? 'success' : 'default'} />
+          <Typography variant="caption" color={dirty ? 'warning.main' : 'text.secondary'}>{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'All changes saved'}</Typography>
+          <Box sx={{ flex: 1 }} />
+          {!preview && canEdit && (
+            <>
+              <Tooltip title="Undo (Ctrl+Z)"><span><IconButton size="small" disabled={!past.length} onClick={() => dispatch(E.undo())}><UndoIcon /></IconButton></span></Tooltip>
+              <Tooltip title="Redo (Ctrl+Y)"><span><IconButton size="small" disabled={!future.length} onClick={() => dispatch(E.redo())}><RedoIcon /></IconButton></span></Tooltip>
+              <FormControlLabel sx={{ mx: 1 }} control={<Switch size="small" checked={autosave} onChange={(e) => { setAutosave(e.target.checked); localStorage.setItem('ivp_autosave', e.target.checked ? '1' : '0'); }} />} label={<Typography variant="caption">Autosave</Typography>} />
+            </>
+          )}
+          <Button size="small" variant={preview ? 'contained' : 'outlined'} color={preview ? 'secondary' : 'primary'} startIcon={preview ? <EditIcon /> : <VisibilityIcon />} onClick={() => { videoRef.current?.pause(); setPreview(!preview); }} disabled={!playerData}>
+            {preview ? 'Back to editing' : 'Preview'}
+          </Button>
+          {canEdit && <Button size="small" variant="outlined" startIcon={<SaveIcon />} onClick={() => save()} disabled={!dirty || saving}>Save</Button>}
+          {canEdit && <Button size="small" variant="contained" startIcon={<PublicIcon />} onClick={publish}>{project.status === 'PUBLISHED' ? 'Unpublish' : 'Publish'}</Button>}
+          <Tooltip title="Share / embed"><IconButton size="small" onClick={() => setShare(true)}><ShareIcon /></IconButton></Tooltip>
+          <Tooltip title="Analytics"><IconButton size="small" onClick={() => nav(`/projects/${id}/analytics`)}><InsightsIcon /></IconButton></Tooltip>
+        </Toolbar>
+      </AppBar>
+
+      {preview && playerData ? (
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <InteractivePlayer key={`preview-${baseVersion}`} data={playerData} mode="preview" initialTime={time} initialVars={viewAs ?? undefined}
+            onBranch={(pid) => notify(`Viewers would continue with "${projects.find((p) => p.id === pid)?.title ?? pid}"`, 'info')} />
+        </Box>
+      ) : (
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          {/* left rail */}
+          <Tabs orientation="vertical" value={panel} onChange={(_, v) => setPanel(v)} sx={{ borderRight: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', width: 76, '& .MuiTab-root': { minWidth: 0, minHeight: 64, fontSize: 10, px: 0.5 } }}>
+            {PANELS.map((p) => <Tab key={p.key} value={p.key} icon={p.icon} label={p.label} />)}
+          </Tabs>
+          <Box sx={{ width: 300, borderRight: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', overflow: 'auto' }}>
+            {panel === 'overlays' && <OverlaysPanel refs={refs} overlays={doc.overlays} selected={selected} onSeek={seek} />}
+            {panel === 'chapters' && <ChaptersPanel chapters={doc.chapters} refs={refs} onSeek={seek} selectedChapter={selectedChapter} />}
+            {panel === 'annotations' && <AnnotationsPanel projectId={project.id} annotations={annotations} setAnnotations={setAnnotations} refs={refs} tags={tags} focusId={focusAnnotation} onSeek={seek} />}
+            {panel === 'transcripts' && <TranscriptsPanel projectId={project.id} subtitles={subtitles} setSubtitles={setSubtitles} refs={refs} onSeek={seek} />}
+            {panel === 'variables' && <VariablesPanel variables={doc.meta.variables} viewAs={viewAs} setViewAs={setViewAs} />}
+            {panel === 'settings' && <SettingsPanel meta={doc.meta} refs={refs} subtitles={subtitles} />}
+          </Box>
+
+          {/* center */}
+          <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
+              {videoMissing && <Box sx={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', zIndex: 10, bgcolor: 'warning.main', color: '#000', px: 2, py: 0.5, borderRadius: 1 }}>Save to load the newly chosen video</Box>}
+              <EditorStage ref={videoRef} video={video} overlays={doc.overlays} selected={selected} time={time} playing={playing} viewAs={viewAs} drawingFor={drawingFor} onTogglePlay={togglePlay}
+                onVideoEvents={{
+                  onLoadedMetadata: () => { const v = videoRef.current!; setDuration(v.duration); },
+                  onPlay: () => setPlaying(true),
+                  onPause: () => { setPlaying(false); setTime(videoRef.current?.currentTime ?? 0); },
+                  onTimeUpdate: () => { if (!playing) setTime(videoRef.current?.currentTime ?? 0); },
+                  onSeeked: () => setTime(videoRef.current?.currentTime ?? 0),
+                }} />
+            </Box>
+            {/* transport */}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, px: 1, borderTop: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
+              <Tooltip title="Previous overlay / chapter edge"><IconButton size="small" onClick={() => { const edges = [0, ...doc.overlays.flatMap((o) => [o.start, o.end]), ...doc.chapters.map((c) => c.start)].filter((x) => x < time - 0.05); seek(Math.max(...edges, 0)); }}><SkipPreviousIcon /></IconButton></Tooltip>
+              <IconButton onClick={togglePlay}>{playing ? <PauseIcon /> : <PlayArrowIcon />}</IconButton>
+              <Tooltip title="Next overlay / chapter edge"><IconButton size="small" onClick={() => { const edges = [...doc.overlays.flatMap((o) => [o.start, o.end]), ...doc.chapters.map((c) => c.start)].filter((x) => x > time + 0.05); if (edges.length) seek(Math.min(...edges)); }}><SkipNextIcon /></IconButton></Tooltip>
+              <IconButton size="small" onClick={() => setMuted(!muted)}>{muted ? <VolumeOffIcon /> : <VolumeUpIcon />}</IconButton>
+              <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums', mx: 1 }}>{formatTime(time, true)} / {formatTime(duration)}</Typography>
+              <Slider size="small" min={0} max={duration || 1} step={0.01} value={time} onChange={(_, v) => seek(v as number)} sx={{ flex: 1, mx: 1 }} />
+              {[0.5, 1, 2].map((r) => <Button key={r} size="small" variant={rate === r ? 'contained' : 'text'} sx={{ minWidth: 0, px: 0.8 }} onClick={() => setRate(r)}>{r}×</Button>)}
+            </Box>
+            {/* timeline */}
+            <Box onPointerDown={(e) => {
+              const y0 = e.clientY, h0 = timelineH;
+              const mv = (ev: PointerEvent) => setTimelineH(Math.max(120, Math.min(window.innerHeight * 0.6, h0 - (ev.clientY - y0))));
+              const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+              window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+            }} sx={{ height: 5, cursor: 'row-resize', bgcolor: 'divider', '&:hover': { bgcolor: 'primary.main' } }} />
+            <Box sx={{ height: timelineH }}>
+              <Timeline duration={duration} time={time} overlays={doc.overlays} chapters={doc.chapters} annotations={annotations} selected={selected} selectedChapter={selectedChapter} tags={tags}
+                onSeek={seek} onSelectAnnotation={(aid) => { setPanel('annotations'); setFocusAnnotation(aid); }} />
+            </Box>
+          </Box>
+
+          {/* inspector */}
+          <Box sx={{ width: 340, borderLeft: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', overflow: 'hidden' }}>
+            {selectedOverlay ? (
+              <Inspector key={selectedOverlay.id} overlay={selectedOverlay} refs={refs} tags={tags} onSeek={seek} drawing={drawingFor === selectedOverlay.id}
+                onToggleDraw={() => setDrawingFor(drawingFor ? null : selectedOverlay.id)} />
+            ) : (
+              <Box sx={{ p: 2.5 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }} gutterBottom>{selected.length > 1 ? `${selected.length} overlays selected` : 'Nothing selected'}</Typography>
+                {selected.length > 1 ? (
+                  <Button color="error" variant="outlined" onClick={() => dispatch(E.deleteOverlays(selected))}>Delete selected</Button>
+                ) : (
+                  <Typography variant="body2" color="text.secondary">Add an overlay from the left — it appears at the playhead. Click one on the video or in the timeline to edit it.</Typography>
+                )}
+                <Divider sx={{ my: 2 }} />
+                <Typography variant="overline" color="text.secondary">Shortcuts</Typography>
+                {[
+                  ['Space', 'Play / pause'], ['← →', 'Step a frame (Shift: 5 s)'], ['Arrows', 'Nudge selection (Shift: 5%)'], ['Shift+click', 'Add to selection'],
+                  ['Ctrl+C / V', 'Copy / paste at playhead'], ['Ctrl+D', 'Duplicate'], ['Del', 'Delete'], ['Ctrl+Z / Y', 'Undo / redo'], ['Ctrl+S', 'Save'],
+                  ['Shift while resizing', 'Keep proportions'], ['Alt while moving', 'No snapping'], ['Esc', 'Deselect'],
+                ].map(([k, d]) => (
+                  <Box key={k} sx={{ display: 'flex', justifyContent: 'space-between', py: 0.3 }}><Chip size="small" label={k} variant="outlined" /><Typography variant="caption">{d}</Typography></Box>
+                ))}
+              </Box>
+            )}
+          </Box>
+        </Box>
+      )}
+
+      <Dialog open={conflict} onClose={() => setConflict(false)}>
+        <DialogTitle>Changed elsewhere</DialogTitle>
+        <DialogContent><DialogContentText>Someone else saved this interactive video after you opened it. Reload to see their version (your unsaved changes are lost), or overwrite it with yours.</DialogContentText></DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConflict(false)}>Cancel</Button>
+          <Button onClick={async () => { const { data } = await api.get(`/projects/${id}`); dispatch(E.loadProject(data)); setProject(data); setConflict(false); }}>Reload theirs</Button>
+          <Button color="error" variant="contained" onClick={() => save(true)}>Overwrite</Button>
+        </DialogActions>
+      </Dialog>
+      {share && <ShareDialog project={project} onClose={() => setShare(false)} />}
+    </Box>
+  );
+}

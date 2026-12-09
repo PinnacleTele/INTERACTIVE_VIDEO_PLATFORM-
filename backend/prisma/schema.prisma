@@ -1,0 +1,255 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+enum ProjectStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users       User[]
+  videos      Video[]
+  projects    Project[]
+  resources   Resource[]
+  tags        Tag[]
+  events      AnalyticsEvent[]
+}
+
+model User {
+  id             String       @id @default(uuid())
+  email          String       @unique
+  name           String
+  passwordHash   String
+  role           Role         @default(EDITOR)
+  active         Boolean      @default(true)
+  color          String       @default("#1976d2")
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  lastLoginAt    DateTime?
+
+  videos      Video[]
+  projects    Project[]
+  annotations Annotation[]
+}
+
+/// An uploaded source video. The file lives in the storage provider; only its key is stored here.
+model Video {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploadedById   String?
+  uploadedBy     User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  title          String
+  description    String       @default("")
+  originalName   String
+  storageKey     String
+  thumbnailKey   String?
+  mimeType       String
+  sizeBytes      BigInt
+  durationSec    Float        @default(0)
+  width          Int?
+  height         Int?
+  tags           String[]     @default([])
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  projects Project[]
+
+  @@index([organizationId])
+}
+
+/// An interactive video ("hypervideo"): a source video plus overlays, chapters, subtitles and annotations.
+model Project {
+  id             String        @id @default(uuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById    String?
+  createdBy      User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  videoId        String?
+  video          Video?        @relation(fields: [videoId], references: [id], onDelete: SetNull)
+  title          String
+  description    String        @default("")
+  status         ProjectStatus @default(DRAFT)
+  publicSlug     String        @unique
+  hidden         Boolean       @default(false)
+  /// player + layout settings (theme, panels, autoplay, clip in/out, end behaviour ...)
+  settings       Json          @default("{}")
+  /// viewer variable definitions [{name, defaultValue, values, description}]
+  variables      Json          @default("[]")
+  customCss      String        @default("")
+  /// position on the overview / branching map
+  mapPosition    Json?
+  tags           String[]      @default([])
+  /// optimistic concurrency token, bumped on every content save
+  version        Int           @default(1)
+  publishedAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  overlays    Overlay[]
+  chapters    Chapter[]
+  subtitles   Subtitle[]
+  annotations Annotation[]
+  events      AnalyticsEvent[]
+
+  @@index([organizationId])
+}
+
+/// Overlay: a timed item placed over the video (text, hotspot, button, quiz, image, embed ...)
+model Overlay {
+  id         String   @id
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type       String
+  name       String   @default("")
+  start      Float
+  end        Float
+  x          Float    @default(10)
+  y          Float    @default(10)
+  width      Float    @default(30)
+  height     Float    @default(20)
+  rotation   Float    @default(0)
+  zIndex     Int      @default(0)
+  attributes Json     @default("{}")
+  /// box motion [{time, x, y, width, height, rotation, ease}]
+  keyframes  Json     @default("[]")
+  pause      Boolean  @default(false)
+  /// viewer-variable condition {var: value | [values] | {not: [...]}}
+  condition  Json?
+  /// attribute -> variable name
+  bindings   Json?
+  /// declarative event actions {onClick: [...], onStart: [...], onEnd: [...]}
+  events     Json?
+  tags       String[] @default([])
+  locked     Boolean  @default(false)
+  hidden     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([projectId])
+}
+
+/// Annotation: a time-span note owned by its author, shown in timelines / side panels
+model Annotation {
+  id         String   @id
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  type       String   @default("text")
+  name       String   @default("")
+  start      Float
+  end        Float
+  attributes Json     @default("{}")
+  tags       String[] @default([])
+  pause      Boolean  @default(false)
+  condition  Json?
+  uri        String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([projectId])
+}
+
+model Chapter {
+  id        String  @id
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title     String
+  start     Float
+  end       Float
+  color     String  @default("#1976d2")
+  description String @default("")
+
+  @@index([projectId])
+}
+
+/// Subtitles / transcript track stored as WebVTT text
+model Subtitle {
+  id        String   @id @default(uuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  language  String
+  label     String
+  vtt       String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, language])
+}
+
+/// Reusable media / link resources (images, audio, pdf, embeds) for overlays and annotations
+model Resource {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  type           String
+  name           String
+  url            String?
+  storageKey     String?
+  thumbnailKey   String?
+  mimeType       String?
+  sizeBytes      BigInt?
+  attributes     Json         @default("{}")
+  tags           String[]     @default([])
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId])
+}
+
+model Tag {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  key            String
+  label          String
+  description    String       @default("")
+  color          String       @default("#607d8b")
+  group          String?
+
+  @@unique([organizationId, key])
+}
+
+model AnalyticsEvent {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId      String
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// VIEW | PLAY | PROGRESS | COMPLETE | CLICK | INTERACTION | QUIZ_ANSWER | BRANCH
+  type           String
+  overlayId      String?
+  sessionId      String
+  videoTime      Float?
+  data           Json         @default("{}")
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, type])
+  @@index([projectId, type])
+  @@index([createdAt])
+}

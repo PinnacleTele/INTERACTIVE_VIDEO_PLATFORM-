@@ -1,0 +1,25 @@
+import bcrypt from 'bcryptjs';
+import { prisma } from './lib/prisma';
+import { config } from './lib/config';
+import { slugify } from './lib/util';
+
+/** Creates a demo organization + owner account the first time the database is empty. */
+export async function seed() {
+  if ((await prisma.user.count()) > 0) return;
+  const org = await prisma.organization.create({ data: { name: config.seedOrgName, slug: slugify(config.seedOrgName) } });
+  await prisma.user.create({
+    data: { name: 'Admin', email: config.seedAdminEmail.toLowerCase(), passwordHash: await bcrypt.hash(config.seedAdminPassword, 10), role: 'OWNER', organizationId: org.id },
+  });
+  const tags = [
+    { key: 'intro', label: 'Intro', color: '#4caf50' },
+    { key: 'product', label: 'Product', color: '#2196f3' },
+    { key: 'cta', label: 'Call to action', color: '#ff9800' },
+    { key: 'question', label: 'Question', color: '#9c27b0' },
+  ];
+  await prisma.tag.createMany({ data: tags.map((t) => ({ ...t, organizationId: org.id })) });
+  console.log(`Seeded organization "${org.name}" with owner ${config.seedAdminEmail}`);
+}
+
+if (require.main === module) {
+  seed().then(() => prisma.$disconnect()).catch((e) => { console.error(e); process.exit(1); });
+}

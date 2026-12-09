@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Autocomplete, Box, Button, Card, CardActionArea, Chip, Divider, FormControlLabel, IconButton, List, ListItemButton, ListItemIcon, ListItemText,
+  Autocomplete, Box, Button, Chip, FormControlLabel, IconButton, List, ListItemButton, ListItemIcon, ListItemText,
   MenuItem, Paper, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  alpha,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -9,9 +10,12 @@ import FileUploadIcon from '@mui/icons-material/FileUpload';
 import FileDownloadIcon from '@mui/icons-material/FileDownload';
 import SaveIcon from '@mui/icons-material/Save';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
-import type { Annotation, Chapter, Overlay, Subtitle, Tag, VariableDef } from '../api/types';
+import type { Annotation, Chapter, Overlay, Resource, Subtitle, Tag, VariableDef } from '../api/types';
 import { api, errorMessage } from '../api/client';
-import { ANNOTATION_TYPES, createOverlay, OVERLAY_TYPES, TYPE_MAP } from '../interactive/overlayTypes';
+import { ANNOTATION_TYPES, TYPE_MAP } from '../interactive/overlayTypes';
+import { GALLERY, MORE, OverlayPreset, overlayFromPreset } from '../interactive/overlayPresets';
+import { overlayFromResource, PRESET_MIME, RESOURCE_MIME, resourceOverlayType } from './addItems';
+import SearchIcon from '@mui/icons-material/Search';
 import { Cue, parseVTT, serializeVTT } from '../interactive/vtt';
 import { downloadText, formatTime, uid } from '../interactive/utils';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -22,57 +26,164 @@ import { VideoPicker } from '../pages/ProjectsPage';
 
 /* ---------------- Overlays: palette + layers ---------------- */
 
+/** Each gallery section has its own color: the tile's icon sits on a soft badge of it. */
+const SECTIONS: { title: string; color: string; ids: string[] }[] = [
+  { title: 'Interactive', color: '#6366f1', ids: ['hotspot', 'quiz', 'location', 'cursor', 'button', 'form'] },
+  { title: 'Text & shapes', color: '#0ea5e9', ids: ['text', 'rectangle', 'roundedRectangle', 'circle', 'speechBubble', 'cloud', 'blockArrow'] },
+  { title: 'Annotate', color: '#f97316', ids: ['arrow', 'curvedArrow', 'underline', 'freeform'] },
+  { title: 'Data', color: '#10b981', ids: ['counter', 'barChart', 'lineChart', 'donutChart', 'progressRing'] },
+  { title: 'Content', color: '#ec4899', ids: ['quote', 'notification', 'html'] },
+  { title: 'Media & embeds', color: '#8b5cf6', ids: ['image', 'video', 'audio', 'pdf', 'youtube', 'vimeo', 'embed', 'webpage', 'wikipedia'] },
+];
+
+function GalleryTile({ preset, color, onAdd }: { preset: OverlayPreset; color: string; onAdd: () => void }) {
+  return (
+    <Tooltip title={preset.description ?? 'Click to add at the playhead, or drag onto the video'} placement="top" enterDelay={600}>
+      <Box role="button" tabIndex={0} draggable onClick={onAdd} onKeyDown={(e) => e.key === 'Enter' && onAdd()}
+        onDragStart={(e) => { e.dataTransfer.setData(PRESET_MIME, preset.id); e.dataTransfer.effectAllowed = 'copy'; }}
+        sx={(t) => ({
+          height: 78, px: 0.5, pt: 1.1, borderRadius: 2, cursor: 'grab', userSelect: 'none', textAlign: 'center',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.75,
+          bgcolor: 'background.paper', border: `1px solid ${t.palette.divider}`,
+          transition: 'border-color .15s, box-shadow .15s, transform .15s',
+          '&:hover': { borderColor: alpha(color, 0.6), boxShadow: `0 6px 16px ${alpha(color, t.palette.mode === 'dark' ? 0.25 : 0.18)}`, transform: 'translateY(-1px)' },
+          '&:hover .tile-badge': { bgcolor: color, color: '#fff' },
+          '&:active': { transform: 'scale(.97)', cursor: 'grabbing' },
+          '&:focus-visible': { outline: `2px solid ${color}`, outlineOffset: 1 },
+        })}>
+        <Box className="tile-badge" sx={(t) => ({
+          width: 32, height: 32, borderRadius: 1.5, display: 'grid', placeItems: 'center', flexShrink: 0,
+          bgcolor: alpha(color, t.palette.mode === 'dark' ? 0.2 : 0.12), color, transition: 'background-color .15s, color .15s',
+          '& svg': { fontSize: 19 },
+        })}>{preset.icon}</Box>
+        <Typography sx={{ fontSize: 11.5, lineHeight: 1.15, fontWeight: 600, color: 'text.primary' }}>{preset.label}</Typography>
+      </Box>
+    </Tooltip>
+  );
+}
+
+function ResourceChooser({ onAdd }: { onAdd: (r: Resource) => void }) {
+  const [items, setItems] = useState<Resource[]>([]);
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const notify = useNotify();
+  const load = () => api.get('/resources').then((r) => setItems(r.data)).catch(() => undefined);
+  useEffect(() => { load(); }, []);
+  const shown = items.filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase()) || r.type.includes(q.toLowerCase()));
+  return (
+    <Box>
+      <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
+        <TextField size="small" fullWidth placeholder="Search resources" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Tooltip title="Upload files to the library"><span><IconButton size="small" disabled={busy} onClick={() => fileRef.current?.click()}><FileUploadIcon fontSize="small" /></IconButton></span></Tooltip>
+        <input ref={fileRef} type="file" multiple hidden accept="image/*,audio/*,video/*,application/pdf" onChange={async (e) => {
+          const files = Array.from(e.target.files ?? []); e.target.value = '';
+          setBusy(true);
+          for (const f of files) {
+            const fd = new FormData(); fd.append('name', f.name); fd.append('file', f);
+            try { await api.post('/resources/upload', fd); } catch (err) { notify(`${f.name}: ${errorMessage(err)}`, 'error'); }
+          }
+          setBusy(false); load();
+        }} />
+      </Stack>
+      {shown.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>{items.length ? 'No resources match.' : 'No resources yet. Upload images, audio, PDFs or clips, or add links on the Resources page.'}</Typography>}
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 0.75 }}>
+        {shown.map((r) => (
+          <Tooltip key={r.id} title={`${r.name} · click to add, or drag onto the video`} enterDelay={500}>
+            <Box role="button" draggable onClick={() => onAdd(r)}
+              onDragStart={(e) => { e.dataTransfer.setData(RESOURCE_MIME, JSON.stringify(r)); e.dataTransfer.effectAllowed = 'copy'; }}
+              sx={{ borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider', cursor: 'grab', '&:hover': { borderColor: 'primary.main' } }}>
+              <Box sx={{ aspectRatio: '16/10', bgcolor: (t) => (t.palette.mode === 'dark' ? '#1b1d22' : t.palette.action.hover), display: 'grid', placeItems: 'center', color: 'text.secondary', backgroundImage: r.type === 'image' && r.url ? `url("${r.url}")` : r.thumbnailUrl ? `url("${r.thumbnailUrl}")` : undefined, backgroundSize: 'cover', backgroundPosition: 'center' }}>
+                {r.type !== 'image' && !r.thumbnailUrl && (TYPE_MAP[resourceOverlayType(r)]?.icon)}
+              </Box>
+              <Box sx={{ px: 0.75, py: 0.5 }}>
+                <Typography noWrap sx={{ fontSize: 11.5, fontWeight: 600 }}>{r.name}</Typography>
+                <Typography sx={{ fontSize: 10.5, color: 'text.secondary', textTransform: 'capitalize' }}>{r.type}</Typography>
+              </Box>
+            </Box>
+          </Tooltip>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+/** Right column when nothing is selected: the overlay gallery and the resource library. */
+export function AddPanel({ refs, overlays }: { refs: EditorRefs; overlays: Overlay[] }) {
+  const dispatch = useAppDispatch();
+  const [tab, setTab] = useState<'custom' | 'resource'>('custom');
+  const [q, setQ] = useState('');
+  const z = () => overlays.reduce((m, o) => Math.max(m, o.zIndex), -1) + 1;
+  const addPreset = (p: OverlayPreset) => dispatch(E.addOverlay(overlayFromPreset(p, refs.currentTime, refs.duration, z())));
+  const addResource = (r: Resource) => dispatch(E.addOverlay(overlayFromResource(r, refs.currentTime, refs.duration, z())));
+  const all = [...GALLERY, ...MORE];
+  const match = (p: OverlayPreset) => !q || p.label.toLowerCase().includes(q.toLowerCase());
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box sx={{ px: 2, pt: 1.75, pb: 1 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, lineHeight: 1.3 }}>Add to video</Typography>
+        <Typography variant="caption" color="text.secondary">Click to add at {formatTime(refs.currentTime)}, or drag onto the video.</Typography>
+        <ToggleButtonGroup exclusive fullWidth size="small" value={tab} onChange={(_, v) => v && setTab(v)} sx={{ mt: 1.25 }}>
+          <ToggleButton value="custom">Overlays</ToggleButton>
+          <ToggleButton value="resource">Resources</ToggleButton>
+        </ToggleButtonGroup>
+      </Box>
+      <Box sx={{ flex: 1, overflow: 'auto', px: 2, pb: 2 }}>
+        {tab === 'custom' && (
+          <>
+            <TextField size="small" fullWidth placeholder="Search overlays" value={q} onChange={(e) => setQ(e.target.value)} sx={{ mb: 0.5 }}
+              InputProps={{ startAdornment: <SearchIcon fontSize="small" sx={{ mr: 0.75, color: 'text.disabled' }} /> }} />
+            {SECTIONS.map((sec) => {
+              const items = sec.ids.map((id) => all.find((p) => p.id === id)!).filter((p) => p && match(p));
+              if (!items.length) return null;
+              return (
+                <Box key={sec.title} sx={{ mt: 1.5 }}>
+                  <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mb: 0.75 }}>
+                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: sec.color }} />
+                    <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: 'text.secondary' }}>{sec.title}</Typography>
+                  </Stack>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.75 }}>
+                    {items.map((p) => <GalleryTile key={p.id} preset={p} color={sec.color} onAdd={() => addPreset(p)} />)}
+                  </Box>
+                </Box>
+              );
+            })}
+            {!all.some(match) && <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No overlay called “{q}”.</Typography>}
+          </>
+        )}
+        {tab === 'resource' && <ResourceChooser onAdd={addResource} />}
+      </Box>
+    </Box>
+  );
+}
+
+/** Left panel: the overlays of this video, those at the playhead first. */
 export function OverlaysPanel({ refs, overlays, selected, onSeek }: { refs: EditorRefs; overlays: Overlay[]; selected: string[]; onSeek: (t: number) => void }) {
   const dispatch = useAppDispatch();
-  const [q, setQ] = useState('');
-  const cats = ['Interactive', 'Basic', 'Media', 'Embed', 'Data'] as const;
-  const add = (type: string) => {
-    const z = overlays.reduce((m, o) => Math.max(m, o.zIndex), -1) + 1;
-    dispatch(E.addOverlay(createOverlay(type, refs.currentTime, refs.duration, z)));
-  };
   const visibleNow = overlays.filter((o) => refs.currentTime >= o.start && refs.currentTime <= o.end);
+  const row = (o: Overlay, secondary: string, onClick: (e: React.MouseEvent) => void) => (
+    <ListItemButton key={o.id} selected={selected.includes(o.id)} onClick={onClick} sx={{ borderRadius: 1.5, mb: 0.25 }}>
+      <ListItemIcon sx={{ minWidth: 30, '& svg': { fontSize: 18 } }}>{TYPE_MAP[o.type]?.icon}</ListItemIcon>
+      <ListItemText primary={o.name || o.type} secondary={secondary} primaryTypographyProps={{ noWrap: true, fontSize: 13, fontWeight: 500 }} secondaryTypographyProps={{ fontSize: 11.5 }} />
+    </ListItemButton>
+  );
   return (
     <Box sx={{ p: 1.5 }}>
-      <TextField size="small" fullWidth placeholder="Find overlay type" value={q} onChange={(e) => setQ(e.target.value)} sx={{ mb: 1 }} />
-      {cats.map((c) => {
-        const list = OVERLAY_TYPES.filter((t) => t.category === c && (!q || t.label.toLowerCase().includes(q.toLowerCase())));
-        if (!list.length) return null;
-        return (
-          <Box key={c} sx={{ mb: 1.5 }}>
-            <Typography variant="overline" color="text.secondary">{c}</Typography>
-            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.8 }}>
-              {list.map((t) => (
-                <Tooltip key={t.type} title={t.description} placement="right">
-                  <Card>
-                    <CardActionArea onClick={() => add(t.type)} sx={{ p: 1, display: 'flex', flexDirection: 'column', gap: 0.3, color: 'primary.main' }}>
-                      {t.icon}
-                      <Typography variant="caption" sx={{ color: 'text.primary', textAlign: 'center', lineHeight: 1.1, fontSize: 11 }}>{t.label}</Typography>
-                    </CardActionArea>
-                  </Card>
-                </Tooltip>
-              ))}
-            </Box>
-          </Box>
-        );
-      })}
-      <Divider sx={{ my: 1 }} />
-      <Typography variant="overline" color="text.secondary">At the playhead ({visibleNow.length})</Typography>
+      <Typography variant="subtitle1" sx={{ fontWeight: 700, px: 0.5 }}>Layers</Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ px: 0.5, display: 'block', mb: 1.5 }}>
+        {overlays.length ? 'Click to select. Add new ones from the panel on the right.' : 'No overlays yet. Add one from the panel on the right.'}
+      </Typography>
+      {visibleNow.length > 0 && (
+        <>
+          <Typography variant="overline" color="text.secondary" sx={{ px: 0.5 }}>At {formatTime(refs.currentTime)} ({visibleNow.length})</Typography>
+          <List dense disablePadding sx={{ mb: 1 }}>
+            {[...visibleNow].sort((a, b) => b.zIndex - a.zIndex).map((o) => row(o, `${formatTime(o.start)}–${formatTime(o.end)}`, (e) => dispatch(E.select({ id: o.id, additive: e.shiftKey }))))}
+          </List>
+        </>
+      )}
+      {overlays.length > 0 && <Typography variant="overline" color="text.secondary" sx={{ px: 0.5 }}>All overlays ({overlays.length})</Typography>}
       <List dense disablePadding>
-        {[...visibleNow].sort((a, b) => b.zIndex - a.zIndex).map((o) => (
-          <ListItemButton key={o.id} selected={selected.includes(o.id)} onClick={(e) => dispatch(E.select({ id: o.id, additive: e.shiftKey }))} sx={{ borderRadius: 1 }}>
-            <ListItemIcon sx={{ minWidth: 30, '& svg': { fontSize: 18 } }}>{TYPE_MAP[o.type]?.icon}</ListItemIcon>
-            <ListItemText primary={o.name || o.type} secondary={`${formatTime(o.start)}–${formatTime(o.end)}`} primaryTypographyProps={{ noWrap: true, fontSize: 13 }} />
-          </ListItemButton>
-        ))}
-      </List>
-      <Typography variant="overline" color="text.secondary">All overlays ({overlays.length})</Typography>
-      <List dense disablePadding>
-        {[...overlays].sort((a, b) => a.start - b.start).map((o) => (
-          <ListItemButton key={o.id} selected={selected.includes(o.id)} onClick={() => { dispatch(E.select({ id: o.id })); onSeek(o.start); }} sx={{ borderRadius: 1 }}>
-            <ListItemIcon sx={{ minWidth: 30, '& svg': { fontSize: 18 } }}>{TYPE_MAP[o.type]?.icon}</ListItemIcon>
-            <ListItemText primary={o.name || o.type} secondary={formatTime(o.start)} primaryTypographyProps={{ noWrap: true, fontSize: 13 }} />
-          </ListItemButton>
-        ))}
+        {[...overlays].sort((a, b) => a.start - b.start).map((o) => row(o, formatTime(o.start), () => { dispatch(E.select({ id: o.id })); onSeek(o.start); }))}
       </List>
     </Box>
   );
@@ -181,7 +292,7 @@ export function AnnotationsPanel({ projectId, annotations, setAnnotations, refs,
             <TimeInput label="Start" value={editing.start} onChange={(v) => setEditing({ ...editing, start: v })} refs={refs} />
             <TimeInput label="End" value={editing.end} onChange={(v) => setEditing({ ...editing, end: v })} refs={refs} />
           </Stack>
-          {fields.map((f) => <FieldEditor key={f.key} field={f} attrs={editing.attributes} onChange={(p) => setEditing({ ...editing, attributes: { ...editing.attributes, ...p } })} refs={refs} />)}
+          {fields.map((f, i) => <FieldEditor key={`${f.key}-${i}`} field={f} attrs={editing.attributes} onChange={(p) => setEditing({ ...editing, attributes: { ...editing.attributes, ...p } })} refs={refs} />)}
           <Autocomplete multiple size="small" options={tags.map((t) => t.key)} value={editing.tags} freeSolo disabled={ro} getOptionLabel={(k) => tags.find((t) => t.key === k)?.label ?? k}
             onChange={(_, v) => setEditing({ ...editing, tags: v as string[] })} renderInput={(p) => <TextField {...p} label="Tags" />} />
           <FormControlLabel control={<Switch size="small" checked={editing.pause} onChange={(e) => setEditing({ ...editing, pause: e.target.checked })} disabled={ro} />} label="Pause video when it starts (while the Notes tab is open)" />

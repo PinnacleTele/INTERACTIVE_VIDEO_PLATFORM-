@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import {
-  Autocomplete, Box, Button, ButtonGroup, Chip, FormControlLabel, IconButton, MenuItem, Slider, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography,
+  Autocomplete, Box, Button, ButtonGroup, Chip, FormControlLabel, IconButton, ListSubheader, MenuItem, Slider, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import CloseIcon from '@mui/icons-material/Close';
 import FlipToFrontIcon from '@mui/icons-material/FlipToFront';
 import FlipToBackIcon from '@mui/icons-material/FlipToBack';
 import KeyIcon from '@mui/icons-material/Key';
@@ -11,41 +12,79 @@ import MyLocationIcon from '@mui/icons-material/MyLocation';
 import AddIcon from '@mui/icons-material/Add';
 import type { Overlay, Tag } from '../api/types';
 import { TYPE_MAP } from '../interactive/overlayTypes';
-import { EMPHASIS_PRESETS, IN_PRESETS, OUT_PRESETS, TEXT_PRESETS, AnimPhase, OverlayAnimation } from '../interactive/animations';
-import { EASE_NAMES } from '../interactive/easing';
+import { EMPHASIS_DEFS, IN_DEFS, OUT_DEFS, TEXT_DEFS, AnimPhase, OverlayAnimation, PresetDef, presetsFor } from '../interactive/animations';
+import { EASE_GROUPS, easeLabel } from '../interactive/easing';
 import { boxAt, upsertKeyframe } from '../interactive/keyframes';
 import { formatTime } from '../interactive/utils';
 import { useAppDispatch } from '../store';
 import { E } from '../store/editorSlice';
 import { ActionEditor, ActionListEditor, ColorInput, ConditionEditor, EditorRefs, FieldEditor, NumberInput, SectionTitle, TimeInput } from './controls';
 
-function PhaseEditor({ label, presets, value, onChange, extra }: { label: string; presets: string[]; value?: AnimPhase; onChange: (p?: AnimPhase) => void; extra?: 'emphasis' | 'text' }) {
+/** Ease picker grouped like FrameTrail's (Basic, Power 1–4, Sine, Expo, Circ, Back, Spring, Wiggle). */
+export function EaseSelect({ value, onChange, label = 'Ease', allowDefault, defaultLabel }: { value?: string; onChange: (v?: string) => void; label?: string; allowDefault?: boolean; defaultLabel?: string }) {
+  return (
+    <TextField size="small" select label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)} fullWidth
+      SelectProps={{ MenuProps: { PaperProps: { sx: { maxHeight: 380 } } } }}>
+      {allowDefault && <MenuItem value="">{defaultLabel ?? 'Preset default'}</MenuItem>}
+      {EASE_GROUPS.flatMap((g) => [
+        <ListSubheader key={`h-${g.group}`} sx={{ lineHeight: '30px', fontSize: 11, textTransform: 'uppercase', letterSpacing: '.06em' }}>{g.group}</ListSubheader>,
+        ...g.items.map((i) => <MenuItem key={i.id} value={i.id} sx={{ pl: 3 }}>{i.label}</MenuItem>),
+      ])}
+    </TextField>
+  );
+}
+
+function PhaseEditor({ label, defs, value, onChange, extra }: { label: string; defs: PresetDef[]; value?: AnimPhase; onChange: (p?: AnimPhase) => void; extra?: 'emphasis' | 'text' }) {
+  const d = value ? defs.find((x) => x.id === value.preset) : undefined;
+  const uses = d?.uses ?? [];
   return (
     <Box>
       <Typography variant="subtitle2">{label}</Typography>
       <Stack spacing={1} sx={{ mt: 1 }}>
-        <TextField size="small" select label="Preset" value={value?.preset ?? ''} onChange={(e) => onChange(e.target.value ? { ...(value ?? {}), preset: e.target.value } : undefined)} fullWidth>
+        <TextField size="small" select label="Preset" value={value?.preset ?? ''} onChange={(e) => onChange(e.target.value ? { preset: e.target.value } : undefined)} fullWidth>
           <MenuItem value="">None</MenuItem>
-          {presets.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+          {defs.map((p) => <MenuItem key={p.id} value={p.id}>{p.label}</MenuItem>)}
         </TextField>
         {value && (
           <Stack direction="row" spacing={1}>
-            <NumberInput label="Duration (ms)" value={value.duration ?? (extra === 'emphasis' ? 1200 : 400)} onChange={(d) => onChange({ ...value, duration: d })} step={50} />
-            {extra !== 'text' && (
-              <TextField size="small" select label="Ease" value={value.ease ?? ''} onChange={(e) => onChange({ ...value, ease: e.target.value || undefined })} fullWidth>
-                <MenuItem value="">default</MenuItem>{EASE_NAMES.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
-              </TextField>
-            )}
+            <NumberInput label={extra === 'text' ? 'Per word/letter (ms)' : 'Duration (ms)'} value={value.duration ?? d?.duration ?? 400} onChange={(n) => onChange({ ...value, duration: n })} step={50} />
+            <EaseSelect value={value.ease} onChange={(e) => onChange({ ...value, ease: e })} allowDefault defaultLabel={d ? `Default (${easeLabel(d.ease)})` : undefined} />
           </Stack>
         )}
-        {value && extra === 'emphasis' && <NumberInput label="Repeats (0 = whole span)" value={value.iterations ?? 0} onChange={(n) => onChange({ ...value, iterations: n })} />}
-        {value && (value.preset === 'glow' || /slide|drop|shake|bounce|float/.test(value.preset)) && (
+        {value && extra === 'emphasis' && <NumberInput label="Repeats (0 = whole time span)" value={value.iterations ?? 0} onChange={(n) => onChange({ ...value, iterations: n })} />}
+        {value && extra === 'text' && (
           <Stack direction="row" spacing={1}>
-            {/slide|drop|shake|bounce|float/.test(value.preset) && <NumberInput label="Distance (%)" value={value.params?.distance ?? 5} onChange={(d) => onChange({ ...value, params: { ...value.params, distance: d } })} />}
-            {value.preset === 'glow' && <ColorInput label="Glow color" value={value.params?.color ?? '#ffd54f'} onChange={(c) => onChange({ ...value, params: { ...value.params, color: c } })} />}
+            <TextField size="small" select label="By" value={value.mode ?? d?.mode ?? 'word'} onChange={(e) => onChange({ ...value, mode: e.target.value as 'word' | 'letter' })} fullWidth>
+              <MenuItem value="word">Word</MenuItem><MenuItem value="letter">Letter</MenuItem>
+            </TextField>
+            <NumberInput label="Stagger (ms)" value={value.stagger ?? d?.stagger ?? 60} onChange={(n) => onChange({ ...value, stagger: n })} step={10} />
+          </Stack>
+        )}
+        {value && uses.length > 0 && (
+          <Stack direction="row" spacing={1}>
+            {uses.includes('distance') && <NumberInput label="Distance (% of video)" value={value.params?.distance ?? (extra === 'emphasis' ? 3 : 5)} onChange={(n) => onChange({ ...value, params: { ...value.params, distance: n } })} />}
+            {uses.includes('color') && <ColorInput label={value.preset === 'marker' ? 'Marker color' : 'Glow color'} value={value.params?.color ?? (value.preset === 'marker' ? 'rgba(255,213,79,0.85)' : '#ffd54f')} onChange={(c) => onChange({ ...value, params: { ...value.params, color: c } })} />}
           </Stack>
         )}
       </Stack>
+    </Box>
+  );
+}
+
+function HoverEditor({ value, onChange }: { value?: { opacity?: number; scale?: number; borderColor?: string; backgroundColor?: string }; onChange: (v?: { opacity?: number; scale?: number; borderColor?: string; backgroundColor?: string }) => void }) {
+  return (
+    <Box>
+      <FormControlLabel control={<Switch size="small" checked={!!value} onChange={(e) => onChange(e.target.checked ? { opacity: 0.85, scale: 1.05 } : undefined)} />} label="Change on hover" />
+      {value && (
+        <Stack spacing={1} sx={{ mt: 1, pl: 1 }}>
+          <Stack direction="row" spacing={1}>
+            <NumberInput label="Opacity (0–1)" value={value.opacity ?? 0.85} onChange={(n) => onChange({ ...value, opacity: Math.max(0, Math.min(1, n)) })} step={0.05} />
+            <NumberInput label="Scale" value={value.scale ?? 1.05} onChange={(n) => onChange({ ...value, scale: n })} step={0.01} />
+          </Stack>
+          <ColorInput label="Border color (hover)" value={value.borderColor ?? ''} onChange={(c) => onChange({ ...value, borderColor: c || undefined })} />
+          <ColorInput label="Background (hover)" value={value.backgroundColor ?? ''} onChange={(c) => onChange({ ...value, backgroundColor: c || undefined })} />
+        </Stack>
+      )}
     </Box>
   );
 }
@@ -79,6 +118,7 @@ export default function Inspector({ overlay: o, refs, tags, onSeek, drawing, onT
         <TextField variant="standard" value={o.name} onChange={(e) => upd({ name: e.target.value })} placeholder={def?.label} fullWidth InputProps={{ sx: { fontWeight: 600 } }} />
         <Tooltip title="Duplicate (Ctrl+D)"><IconButton size="small" onClick={() => { dispatch(E.select({ id: o.id })); dispatch(E.copySelection()); dispatch(E.pasteOverlays([{ ...JSON.parse(JSON.stringify(o)), id: crypto.randomUUID?.() ?? String(Date.now()), name: `${o.name} copy`, x: o.x + 2, y: o.y + 2 }])); }}><ContentCopyIcon fontSize="small" /></IconButton></Tooltip>
         <Tooltip title="Delete (Del)"><IconButton size="small" onClick={() => dispatch(E.deleteOverlays([o.id]))}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title="Done: back to Add (Esc)"><IconButton size="small" onClick={() => dispatch(E.select({ id: null }))}><CloseIcon fontSize="small" /></IconButton></Tooltip>
       </Box>
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ minHeight: 40, borderBottom: '1px solid', borderColor: 'divider', '& .MuiTab-root': { minHeight: 40, minWidth: 0, px: 1.5, fontSize: 13 } }}>
         <Tab label="Content" /><Tab label="Layout" /><Tab label="Animation" /><Tab label="Actions" /><Tab label="Visibility" />
@@ -86,7 +126,7 @@ export default function Inspector({ overlay: o, refs, tags, onSeek, drawing, onT
       <Box sx={{ flex: 1, overflow: 'auto', p: 2 }}>
         {tab === 0 && (
           <Stack spacing={2}>
-            {def?.fields.map((f) => <FieldEditor key={f.key} field={f} attrs={o.attributes} onChange={attr} refs={refs} drawing={drawing} onToggleDraw={onToggleDraw} />)}
+            {def?.fields.map((f, i) => <FieldEditor key={`${f.key}-${i}`} field={f} attrs={{ ...(def?.defaults ?? {}), ...o.attributes }} onChange={attr} refs={refs} drawing={drawing} onToggleDraw={onToggleDraw} />)}
             {!def && <Typography color="error">Unknown overlay type {o.type}</Typography>}
           </Stack>
         )}
@@ -125,7 +165,7 @@ export default function Inspector({ overlay: o, refs, tags, onSeek, drawing, onT
               <Typography variant="caption" color="text.secondary">Opacity: {o.attributes.opacity ?? 1}</Typography>
               <Slider size="small" min={0} max={1} step={0.05} value={o.attributes.opacity ?? 1} onChange={(_, v) => attr({ opacity: v })} />
             </Box>
-            <FormControlLabel control={<Switch size="small" checked={!!o.attributes.hoverStyle} onChange={(e) => attr({ hoverStyle: e.target.checked ? { opacity: 0.85, scale: 1.05 } : undefined })} />} label="Grow on hover" />
+            <HoverEditor value={o.attributes.hoverStyle} onChange={(v) => attr({ hoverStyle: v })} />
             <Stack direction="row">
               <FormControlLabel control={<Switch size="small" checked={o.locked} onChange={(e) => upd({ locked: e.target.checked })} />} label="Lock" />
               <FormControlLabel control={<Switch size="small" checked={o.hidden} onChange={(e) => upd({ hidden: e.target.checked })} />} label="Hide" />
@@ -136,9 +176,7 @@ export default function Inspector({ overlay: o, refs, tags, onSeek, drawing, onT
             {[...o.keyframes].sort((a, b) => a.time - b.time).map((k, i) => (
               <Stack key={i} direction="row" spacing={1} alignItems="center">
                 <Chip size="small" icon={<KeyIcon />} label={formatTime(k.time, true)} onClick={() => onSeek(k.time)} />
-                <TextField size="small" select value={k.ease ?? 'easeInOut'} onChange={(e) => upd({ keyframes: o.keyframes.map((x) => (x === k ? { ...x, ease: e.target.value } : x)) })} sx={{ flex: 1 }}>
-                  {EASE_NAMES.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
-                </TextField>
+                <Box sx={{ flex: 1 }}><EaseSelect label="Ease to next" value={k.ease ?? 'easeInOut'} onChange={(e) => upd({ keyframes: o.keyframes.map((x) => (x === k ? { ...x, ease: e ?? 'easeInOut' } : x)) })} /></Box>
                 <Tooltip title="Go to"><IconButton size="small" onClick={() => onSeek(k.time)}><MyLocationIcon fontSize="small" /></IconButton></Tooltip>
                 <IconButton size="small" onClick={() => upd({ keyframes: o.keyframes.filter((x) => x !== k) })}><DeleteIcon fontSize="small" /></IconButton>
               </Stack>
@@ -148,11 +186,12 @@ export default function Inspector({ overlay: o, refs, tags, onSeek, drawing, onT
         )}
         {tab === 2 && (
           <Stack spacing={2.5}>
-            <Typography variant="caption" color="text.secondary">Entrance plays just before the start, exit just after the end, so the overlay is fully there for its whole time span.</Typography>
-            <PhaseEditor label="Entrance" presets={IN_PRESETS} value={anim.in} onChange={(p) => setAnim('in', p)} />
-            <PhaseEditor label="Emphasis (loop while shown)" presets={EMPHASIS_PRESETS} value={anim.emphasis} onChange={(p) => setAnim('emphasis', p)} extra="emphasis" />
-            <PhaseEditor label="Exit" presets={OUT_PRESETS} value={anim.out} onChange={(p) => setAnim('out', p)} />
-            {o.type === 'text' && <PhaseEditor label="Text reveal" presets={TEXT_PRESETS} value={anim.text} onChange={(p) => setAnim('text', p)} extra="text" />}
+            <Typography variant="caption" color="text.secondary">Entrance plays just before the start (or right after it, at 0:00), exit just after the end. Scrub the timeline to preview every frame.</Typography>
+            <PhaseEditor label="Entrance" defs={presetsFor(IN_DEFS, o.type)} value={anim.in} onChange={(p) => setAnim('in', p)} />
+            <PhaseEditor label="Emphasis (loop while shown)" defs={EMPHASIS_DEFS} value={anim.emphasis} onChange={(p) => setAnim('emphasis', p)} extra="emphasis" />
+            <PhaseEditor label="Exit" defs={presetsFor(OUT_DEFS, o.type)} value={anim.out} onChange={(p) => setAnim('out', p)} />
+            {o.type === 'text' && <PhaseEditor label="Text reveal (plays from the start)" defs={TEXT_DEFS} value={anim.text} onChange={(p) => setAnim('text', p)} extra="text" />}
+            {o.type === 'hotspot' && <Typography variant="caption" color="text.secondary">Draw / Erase trace the hotspot's outline in and out.</Typography>}
             <Button size="small" onClick={() => onSeek(Math.max(0, o.start - 1))}>Preview from 1 s before</Button>
           </Stack>
         )}

@@ -9,8 +9,10 @@ import InfoIcon from '@mui/icons-material/Info';
 import type { Action, Overlay } from '../api/types';
 import { formatVar, Variables } from './conditions';
 import { ease } from './easing';
-import { clamp, safeEmbed } from './utils';
+import { safeEmbed } from './utils';
 import { TYPE_MAP } from './overlayTypes';
+import { AnimPhase, presetDef, strokeProgress, textUnitStyle } from './animations';
+import { ARROW_DIRECTIONS, blockArrow, cloud, speechBubble } from './textShapes';
 
 export interface QuizResult {
   answers: string[];
@@ -36,15 +38,16 @@ export interface RenderCtx {
 /* ---------------- helpers ---------------- */
 
 export function useBoxSize<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
+  // A callback ref, so the size follows when a component swaps the element it renders.
+  const [el, setEl] = useState<T | null>(null);
   const [size, setSize] = useState({ w: 100, h: 100 });
   useLayoutEffect(() => {
-    if (!ref.current) return;
+    if (!el) return;
     const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width || 1, h: e.contentRect.height || 1 }));
-    ro.observe(ref.current);
+    ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-  return [ref, size] as const;
+  }, [el]);
+  return [setEl, size] as const;
 }
 
 const purify = (html: string) =>
@@ -62,17 +65,6 @@ export function renderRichText(html: string, vars: Variables): string {
   doc.querySelectorAll('a').forEach((a) => { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer'); });
   return doc.body.innerHTML;
 }
-
-const shapeStyle = (shape: string): CSSProperties => {
-  switch (shape) {
-    case 'rectangle': return { borderRadius: 0 };
-    case 'rounded': return { borderRadius: '1.5cqmin' };
-    case 'pill': return { borderRadius: '999px' };
-    case 'circle': return { borderRadius: '50%' };
-    case 'bubble': return { borderRadius: '2cqmin', position: 'relative' };
-    default: return {};
-  }
-};
 
 export const quizAction = (a: { action?: string; actionTarget?: string | number; actionTargetTime?: number; set?: Record<string, unknown> } | undefined): Action => ({
   type: (a?.action || 'play') as Action['type'],
@@ -120,32 +112,109 @@ function Frame({ src, editing, title }: { src: string; editing: boolean; title: 
 
 /* ---------------- types ---------------- */
 
+const CSS_SHAPES = ['none', 'rectangle', 'rounded', 'pill', 'circle'];
+
+/** Split the text nodes of `root` into spans per word or letter; spaces stay plain text. */
+function splitUnits(root: HTMLElement, mode: 'word' | 'letter', inline: boolean): HTMLElement[] {
+  const units: HTMLElement[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  for (const node of nodes) {
+    const parts = (node.nodeValue ?? '').split(/(\s+)/);
+    const frag = document.createDocumentFragment();
+    for (const part of parts) {
+      if (!part) continue;
+      if (/^\s+$/.test(part)) { frag.appendChild(document.createTextNode(part)); continue; }
+      const pieces = mode === 'letter' ? Array.from(part) : [part];
+      const word = document.createElement('span');
+      word.style.whiteSpace = 'nowrap';
+      for (const piece of pieces) {
+        const el = document.createElement('span');
+        el.className = 'ivp-u';
+        el.textContent = piece;
+        el.style.display = inline ? 'inline' : 'inline-block';
+        units.push(el);
+        (mode === 'letter' ? word : frag).appendChild(el);
+      }
+      if (mode === 'letter') frag.appendChild(word);
+    }
+    node.parentNode?.replaceChild(frag, node);
+  }
+  return units;
+}
+
+function applyStyle(el: HTMLElement, st: CSSProperties) {
+  const display = el.style.display;
+  el.style.cssText = '';
+  el.style.display = display;
+  for (const [k, v] of Object.entries(st)) (el.style as unknown as Record<string, string>)[k] = typeof v === 'number' && k !== 'opacity' ? `${v}px` : String(v);
+}
+
+function RevealText({ html, reveal, localMs }: { html: string; reveal?: AnimPhase; localMs: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const units = useRef<HTMLElement[]>([]);
+  const mode = reveal ? (reveal.mode ?? presetDef(reveal.preset, 'text')?.mode ?? 'word') : null;
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    ref.current.innerHTML = html;
+    units.current = mode ? splitUnits(ref.current, mode, reveal?.preset === 'marker') : [];
+  }, [html, mode, reveal?.preset]);
+  useLayoutEffect(() => {
+    if (!reveal) return;
+    units.current.forEach((el, i) => applyStyle(el, textUnitStyle(reveal, i, localMs)));
+  });
+  return <div ref={ref} className="ivp-rich" />;
+}
+
 function TextOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: RenderCtx }) {
   const html = useMemo(() => renderRichText(a.text ?? '', ctx.vars), [a.text, ctx.vars]);
-  const reveal = a.animation?.text as { preset: string; duration?: number } | undefined;
-  let rs: CSSProperties = {};
-  if (reveal) {
-    const p = clamp(((ctx.time - o.start) * 1000) / (reveal.duration ?? 1200), 0, 1);
-    const e = ease('power2Out', p);
-    rs = reveal.preset === 'typewriter' ? { clipPath: `inset(0 ${100 - p * 100}% 0 0)` }
-      : reveal.preset === 'fadeUp' ? { opacity: e, transform: `translateY(${(1 - e) * 3}cqmin)` }
-      : reveal.preset === 'pop' ? { opacity: e, transform: `scale(${0.6 + 0.4 * ease('backOut', p)})` }
-      : reveal.preset === 'blurIn' ? { opacity: e, filter: `blur(${(1 - e) * 8}px)` }
-      : reveal.preset === 'slideIn' ? { opacity: e, transform: `translateX(${(e - 1) * 5}cqmin)` }
-      : { opacity: e };
+  const [ref, { w, h }] = useBoxSize<HTMLDivElement>();
+  const reveal = (a.animation?.text as AnimPhase | undefined) ?? undefined;
+  const shape = a.shape === 'bubble' ? 'speechBubble' : (a.shape ?? 'none');
+  const sw = Number(a.borderWidth ?? 0);
+  const svgShape = !CSS_SHAPES.includes(shape);
+  const geom = !svgShape ? null
+    : shape === 'speechBubble' ? speechBubble(w, h, a.direction ?? 'downLeft', Number(a.radius ?? 16), sw)
+    : shape === 'cloud' ? cloud(w, h, a.direction ?? 'downLeft', sw)
+    : blockArrow(w, h, ARROW_DIRECTIONS.includes(a.direction) ? a.direction : 'right', sw);
+  const fill = a.backgroundColor || 'transparent';
+  const pad = `${a.padding ?? 2}cqmin`;
+  const centred = svgShape || shape === 'circle';
+  const body = (
+    <>
+      {a.title && <div style={{ fontWeight: 700, fontSize: '1.1em', marginBottom: '0.25em', color: a.titleColor || undefined }}>{a.title}</div>}
+      <RevealText html={html} reveal={reveal} localMs={(ctx.time - o.start) * 1000} />
+    </>
+  );
+  const textStyle: CSSProperties = {
+    color: a.textColor, fontSize: `${a.fontSize ?? 5}cqh`, lineHeight: 1.25, textAlign: centred && !a.align ? 'center' : a.align ?? 'left',
+    fontFamily: a.fontFamily && a.fontFamily !== 'inherit' ? a.fontFamily : undefined,
+  };
+  if (geom) {
+    return (
+      <div ref={ref} style={{ width: '100%', height: '100%', position: 'relative' }}>
+        <svg width={w} height={h} style={{ position: 'absolute', inset: 0, overflow: 'visible', filter: a.shadow ? 'drop-shadow(0 0.6cqmin 1.4cqmin rgba(0,0,0,.45))' : undefined }}>
+          <path d={geom.path} fill={fill} stroke={sw ? a.borderColor || '#000' : 'none'} strokeWidth={sw} strokeLinejoin="round" />
+          {geom.extra && <path d={geom.extra} fill={fill} stroke={sw ? a.borderColor || '#000' : 'none'} strokeWidth={sw} />}
+        </svg>
+        <div style={{ position: 'absolute', left: geom.content.left, top: geom.content.top, right: geom.content.right, bottom: geom.content.bottom, padding: pad, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'center', overflow: 'hidden', ...textStyle }}>
+          {body}
+        </div>
+      </div>
+    );
   }
-  const shape = a.shape ?? 'none';
+  const radius = shape === 'rounded' ? `${a.radius ?? 12}px` : shape === 'pill' ? '999px' : shape === 'circle' ? '50%' : 0;
   return (
-    <div style={{
+    <div ref={ref} style={{
       width: '100%', height: '100%', boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center',
-      background: shape === 'none' ? 'transparent' : a.backgroundColor, color: a.textColor, fontSize: `${a.fontSize ?? 5}cqh`,
-      fontFamily: a.fontFamily && a.fontFamily !== 'inherit' ? a.fontFamily : undefined, textAlign: a.align ?? 'left', padding: `${a.padding ?? 2}cqmin`,
-      border: a.borderWidth ? `${a.borderWidth}px solid ${a.borderColor || '#fff'}` : undefined,
-      boxShadow: a.shadow ? '0 0.6cqmin 2cqmin rgba(0,0,0,.45)' : undefined, lineHeight: 1.25,
-      ...shapeStyle(shape),
+      background: shape === 'none' ? 'transparent' : fill, padding: shape === 'none' ? 0 : pad, borderRadius: radius,
+      border: sw && shape !== 'none' ? `${sw}px solid ${a.borderColor || '#000'}` : undefined,
+      boxShadow: a.shadow && shape !== 'none' ? '0 0.6cqmin 2cqmin rgba(0,0,0,.45)' : undefined,
+      textShadow: a.shadow && shape === 'none' ? '0 0.2cqmin 0.8cqmin rgba(0,0,0,.6)' : undefined,
+      ...textStyle,
     }}>
-      <div className="ivp-rich" style={rs} dangerouslySetInnerHTML={{ __html: html }} />
-      {shape === 'bubble' && <span style={{ position: 'absolute', left: '15%', bottom: '-1.6cqmin', width: 0, height: 0, borderLeft: '1.6cqmin solid transparent', borderRight: '1.6cqmin solid transparent', borderTop: `1.8cqmin solid ${a.backgroundColor}` }} />}
+      {body}
     </div>
   );
 }
@@ -186,7 +255,7 @@ function freeformPath(pts: { x: number; y: number; smooth?: boolean }[], w: numb
   return d + ' Z';
 }
 
-function HotspotOverlay({ a }: { a: Record<string, any> }) {
+function HotspotOverlay({ a, draw = 1 }: { a: Record<string, any>; draw?: number }) {
   const [ref, { w, h }] = useBoxSize<HTMLDivElement>();
   const shape = a.shape ?? 'circle';
   const color = a.color || '#0096ff';
@@ -225,14 +294,26 @@ function HotspotOverlay({ a }: { a: Record<string, any> }) {
     return (
       <div ref={ref} style={{ width: '100%', height: '100%' }}>
         <svg width={w} height={h} style={{ overflow: 'visible', display: 'block' }}>
-          <path d={path} fill={shape === 'freeform' && a.backgroundColor ? a.backgroundColor : 'none'} stroke={color} strokeWidth={bw} strokeLinecap="round" strokeLinejoin="round" style={{ filter: `drop-shadow(0 0 3px ${color}66)` }} />
-          {head && <path d={head} fill="none" stroke={color} strokeWidth={bw} strokeLinecap="round" strokeLinejoin="round" />}
+          <path d={path} pathLength={1} strokeDasharray={draw < 1 ? '1 1' : undefined} strokeDashoffset={draw < 1 ? 1 - draw : undefined} fill={shape === 'freeform' && a.backgroundColor ? a.backgroundColor : 'none'} fillOpacity={draw} stroke={color} strokeWidth={bw} strokeLinecap="round" strokeLinejoin="round" style={{ filter: `drop-shadow(0 0 3px ${color}66)` }} />
+          {head && <path d={head} fill="none" stroke={color} strokeWidth={bw} strokeLinecap="round" strokeLinejoin="round" opacity={draw >= 0.97 ? 1 : 0} />}
         </svg>
       </div>
     );
   }
   const radius = shape === 'circle' ? '50%' : shape === 'rounded' ? Number(a.borderRadius ?? 10) : 0;
   const pulse = a.pulse ?? !a.backgroundColor;
+  if (draw < 1) {
+    const i = bw / 2, rr = shape === 'rounded' ? Math.min(Number(a.borderRadius ?? 10), w / 2, h / 2) : 0;
+    return (
+      <div ref={ref} style={{ width: '100%', height: '100%' }}>
+        <svg width={w} height={h} style={{ display: 'block', overflow: 'visible' }}>
+          {shape === 'circle'
+            ? <ellipse cx={w / 2} cy={h / 2} rx={Math.max(0, w / 2 - i)} ry={Math.max(0, h / 2 - i)} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke={color} strokeWidth={bw} transform={`rotate(-90 ${w / 2} ${h / 2})`} />
+            : <rect x={i} y={i} width={Math.max(0, w - bw)} height={Math.max(0, h - bw)} rx={rr} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} fill="none" stroke={color} strokeWidth={bw} />}
+        </svg>
+      </div>
+    );
+  }
   return (
     <div ref={ref} className="ivp-hotspot" style={{
       width: '100%', height: '100%', boxSizing: 'border-box', borderRadius: radius, border: `${bw}px solid ${color}`, background: a.backgroundColor || 'transparent',
@@ -463,8 +544,9 @@ function CounterOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx
 }
 
 export const parseChartData = (s: string) => String(s ?? '').split('\n').map((l) => {
-  const i = l.lastIndexOf(':');
-  return i < 0 ? null : { label: l.slice(0, i).trim(), value: Number(l.slice(i + 1).trim()) };
+  if (!l.trim()) return null;
+  const i = Math.max(l.lastIndexOf(':'), l.lastIndexOf('='));
+  return i < 0 ? { label: '', value: Number(l.trim()) } : { label: l.slice(0, i).trim(), value: Number(l.slice(i + 1).trim().replace(/[ ,](?=\d{3}\b)/g, '')) };
 }).filter((x): x is { label: string; value: number } => !!x && !isNaN(x.value));
 
 function ChartOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: RenderCtx }) {
@@ -478,24 +560,29 @@ function ChartOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: 
   const ph = h - titleH - fs * 2.2;
   let body: JSX.Element | null = null;
   const palette = [color, '#ff9800', '#4caf50', '#e91e63', '#9c27b0', '#00bcd4', '#ffc107', '#795548'];
-  if (a.chartType === 'line') {
+  const kind = a.chartType === 'bars' ? 'bar' : a.chartType === 'ring' ? 'progress' : a.chartType ?? 'bar';
+  const unit = a.unit ?? '';
+  const showValues = a.showValues !== false;
+  const hl = Number(a.highlight ?? -1);
+  const hlColor = a.highlightColor || '#ffca28';
+  if (kind === 'line') {
     const pts = data.map((d, i) => [fs + (i / Math.max(1, data.length - 1)) * (w - fs * 2), titleH + ph - (d.value / max) * ph * 0.9 + fs * 0.5]);
     const len = pts.reduce((acc, pt, i) => (i ? acc + Math.hypot(pt[0] - pts[i - 1][0], pt[1] - pts[i - 1][1]) : 0), 0);
     body = (
       <>
         <polyline points={pts.map((pt) => pt.join(',')).join(' ')} fill="none" stroke={color} strokeWidth={Math.max(2, h * 0.012)} strokeDasharray={len} strokeDashoffset={len * (1 - p)} strokeLinejoin="round" />
-        {pts.map((pt, i) => <g key={i} opacity={p >= i / Math.max(1, data.length - 1) ? 1 : 0}><circle cx={pt[0]} cy={pt[1]} r={h * 0.015} fill={color} /><text x={pt[0]} y={h - fs * 0.6} fontSize={fs} textAnchor="middle" fill={a.textColor}>{data[i].label}</text></g>)}
+        {pts.map((pt, i) => <g key={i} opacity={p >= i / Math.max(1, data.length - 1) ? 1 : 0}><circle cx={pt[0]} cy={pt[1]} r={h * (i === hl ? 0.028 : 0.015)} fill={i === hl ? hlColor : color} />{showValues && <text x={pt[0]} y={pt[1] - fs * 0.7} fontSize={fs} textAnchor="middle" fill={a.textColor} fontWeight={i === hl ? 700 : 400}>{data[i].value}{unit}</text>}<text x={pt[0]} y={h - fs * 0.6} fontSize={fs} textAnchor="middle" fill={a.textColor}>{data[i].label}</text></g>)}
       </>
     );
-  } else if (a.chartType === 'donut' || a.chartType === 'progress') {
+  } else if (kind === 'donut' || kind === 'progress') {
     const r = Math.min(w, ph + fs) * 0.38, cx = w / 2, cy = titleH + (h - titleH) / 2, sw = r * 0.35, C = 2 * Math.PI * r;
-    if (a.chartType === 'progress') {
+    if (kind === 'progress') {
       const v = data[0]?.value ?? 0, frac = Math.min(1, v / Math.max(1, Number(a.max ?? 100)));
       body = (
         <>
           <circle cx={cx} cy={cy} r={r} fill="none" stroke="rgba(127,127,127,.3)" strokeWidth={sw} />
           <circle cx={cx} cy={cy} r={r} fill="none" stroke={color} strokeWidth={sw} strokeDasharray={C} strokeDashoffset={C * (1 - frac * p)} transform={`rotate(-90 ${cx} ${cy})`} strokeLinecap="round" />
-          <text x={cx} y={cy} fontSize={r * 0.5} fill={a.textColor} textAnchor="middle" dominantBaseline="central" fontWeight={700}>{Math.round(v * p)}{data[0]?.label ? '' : ''}</text>
+          <text x={cx} y={cy} fontSize={r * 0.5} fill={a.textColor} textAnchor="middle" dominantBaseline="central" fontWeight={700}>{Math.round(v * p)}{unit}</text>
           {data[0]?.label && <text x={cx} y={cy + r * 0.45} fontSize={r * 0.2} fill={a.textColor} textAnchor="middle">{data[0].label}</text>}
         </>
       );
@@ -506,11 +593,11 @@ function ChartOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: 
         <>
           {data.map((d, i) => {
             const frac = (d.value / total) * p;
-            const el = <circle key={i} cx={cx - r * 0.5} cy={cy} r={r} fill="none" stroke={palette[i % palette.length]} strokeWidth={sw} strokeDasharray={`${frac * C} ${C}`} strokeDashoffset={-acc * C} transform={`rotate(-90 ${cx - r * 0.5} ${cy})`} />;
+            const el = <circle key={i} cx={cx - r * 0.5} cy={cy} r={r} fill="none" stroke={i === hl ? hlColor : palette[i % palette.length]} strokeWidth={i === hl ? sw * 1.25 : sw} strokeDasharray={`${frac * C} ${C}`} strokeDashoffset={-acc * C} transform={`rotate(-90 ${cx - r * 0.5} ${cy})`} />;
             acc += frac;
             return el;
           })}
-          {data.map((d, i) => <text key={`l${i}`} x={cx + r * 0.75} y={cy - r + i * fs * 1.4 + fs} fontSize={fs} fill={a.textColor}><tspan fill={palette[i % palette.length]}>■ </tspan>{d.label}: {d.value}</text>)}
+          {data.map((d, i) => <text key={`l${i}`} x={cx + r * 0.75} y={cy - r + i * fs * 1.4 + fs} fontSize={fs} fill={a.textColor}><tspan fill={i === hl ? hlColor : palette[i % palette.length]}>■ </tspan>{d.label}{showValues ? `: ${d.value}${unit}` : ''}</text>)}
         </>
       );
     }
@@ -523,8 +610,8 @@ function ChartOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: 
           const x = fs / 2 + i * bw + bw * 0.15;
           return (
             <g key={i}>
-              <rect x={x} y={titleH + ph - bh + fs * 0.8} width={bw * 0.7} height={bh} fill={color} rx={3} />
-              <text x={x + bw * 0.35} y={titleH + ph - bh + fs * 0.5} fontSize={fs} fill={a.textColor} textAnchor="middle" opacity={p}>{Math.round(d.value * p)}</text>
+              <rect x={x} y={titleH + ph - bh + fs * 0.8} width={bw * 0.7} height={bh} fill={i === hl ? hlColor : color} rx={3} />
+              {showValues && <text x={x + bw * 0.35} y={titleH + ph - bh + fs * 0.5} fontSize={fs} fill={a.textColor} textAnchor="middle" opacity={p} fontWeight={i === hl ? 700 : 400}>{Math.round(d.value * p)}{unit}</text>}
               <text x={x + bw * 0.35} y={h - fs * 0.5} fontSize={fs} fill={a.textColor} textAnchor="middle">{d.label}</text>
             </g>
           );
@@ -579,12 +666,59 @@ export function boundAttributes(o: Overlay, vars: Variables, editing: boolean) {
   return out;
 }
 
+/** "example.com/x" → "https://example.com/x"; anything that is not http(s) is refused. */
+export function normalizeUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let u = raw.trim();
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = `https://${u.replace(/^\/+/, '')}`;
+  try {
+    const p = new URL(u);
+    return p.protocol === 'https:' || p.protocol === 'http:' ? p.href : null;
+  } catch { return null; }
+}
+
+const isYouTube = (u: string) => /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(u).hostname);
+
+/** A clickable link: no preview, only the name; a click opens the URL in a new tab (and pauses the video). */
+function LinkCard({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: RenderCtx }) {
+  const url = normalizeUrl(a.url);
+  const host = url ? new URL(url).hostname.replace(/^www\./, '') : '';
+  const yt = url ? isYouTube(url) : false;
+  const label = (a.name && String(a.name).trim()) || (yt ? 'Watch on YouTube' : host) || 'Add a URL';
+  const open = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (ctx.editing || !url) return;
+    ctx.onActions([{ type: 'openUrl', target: url }], o);
+  };
+  return (
+    <a href={url ?? undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); open(e); }} className="ivp-btn"
+      title={url ?? 'Add a URL in the settings'}
+      style={{
+        width: '100%', height: '100%', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: '0.6em', padding: '0 0.9em',
+        borderRadius: '0.6em', background: a.color || '#fff', color: a.textColor || '#111827', textDecoration: 'none',
+        fontSize: '3.4cqh', fontWeight: 600, boxShadow: '0 0.4cqmin 1.6cqmin rgba(0,0,0,.35)', cursor: ctx.editing ? 'inherit' : 'pointer', overflow: 'hidden',
+        opacity: url ? 1 : 0.75,
+      }}>
+      <span style={{ flexShrink: 0, width: '1.6em', height: '1.6em', borderRadius: '0.35em', display: 'grid', placeItems: 'center', background: yt ? '#ff0000' : 'rgba(99,102,241,.15)', color: yt ? '#fff' : '#6366f1' }}>
+        {yt
+          ? <svg viewBox="0 0 24 24" width="62%" height="62%" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+          : <svg viewBox="0 0 24 24" width="62%" height="62%" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>}
+      </span>
+      <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+        {host && label !== host && <span style={{ fontSize: '0.7em', fontWeight: 400, opacity: 0.65, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{host}</span>}
+      </span>
+      <svg viewBox="0 0 24 24" style={{ marginLeft: 'auto', flexShrink: 0, width: '1em', height: '1em', opacity: 0.6 }} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+    </a>
+  );
+}
+
 export default function OverlayContent({ o, ctx }: { o: Overlay; ctx: RenderCtx }) {
   const a = boundAttributes(o, ctx.vars, ctx.editing);
   switch (o.type) {
     case 'text': return <TextOverlay o={o} a={a} ctx={ctx} />;
     case 'button': return <ButtonOverlay a={a} />;
-    case 'hotspot': return <HotspotOverlay a={a} />;
+    case 'hotspot': return <HotspotOverlay a={a} draw={strokeProgress(o, ctx.time)} />;
     case 'quiz': return <QuizOverlay o={o} a={a} ctx={ctx} />;
     case 'form': return <FormOverlay o={o} a={a} ctx={ctx} />;
     case 'image':
@@ -595,6 +729,7 @@ export default function OverlayContent({ o, ctx }: { o: Overlay; ctx: RenderCtx 
     case 'audio': return <SyncedMedia o={o} a={a} ctx={ctx} kind="audio" />;
     case 'pdf': return a.src && /\.pdf($|\?)/i.test(a.src) ? <Frame src={a.src} editing={ctx.editing} title="PDF" /> : <Placeholder text="Choose a PDF" />;
     case 'youtube': {
+      if (a.display !== 'embed') return <LinkCard o={o} a={a} ctx={ctx} />;
       const base = embedUrl(a.url, 'youtube');
       if (base === 'about:blank') return <Placeholder text="Paste a YouTube URL" />;
       return <Frame src={`${base}?start=${Number(a.start) || 0}${a.autoplay ? '&autoplay=1&mute=1' : ''}`} editing={ctx.editing} title="YouTube" />;

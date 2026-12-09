@@ -41,7 +41,7 @@ export function OverlayBox({ o, time, playing, ctx, onClick, extraStyle, childre
   const box = boxAt(o, time);
   const anim = animationStyle(o, time);
   const emph = emphasisClass(o, time, playing);
-  const hover = o.attributes.hoverStyle as { opacity?: number; scale?: number } | undefined;
+  const hover = o.attributes.hoverStyle as { opacity?: number; scale?: number; borderColor?: string; backgroundColor?: string } | undefined;
   return (
     <div
       className="ivp-overlay"
@@ -51,6 +51,7 @@ export function OverlayBox({ o, time, playing, ctx, onClick, extraStyle, childre
         position: 'absolute', left: `${box.x}%`, top: `${box.y}%`, width: `${box.width}%`, height: `${box.height}%`,
         transform: box.rotation ? `rotate(${box.rotation}deg)` : undefined, zIndex: 10 + (o.zIndex ?? 0),
         opacity: o.attributes.opacity ?? 1, ['--ivp-hover-opacity' as string]: hover?.opacity ?? 1, ['--ivp-hover-scale' as string]: hover?.scale ?? 1,
+        ['--ivp-hover-border' as string]: hover?.borderColor || 'transparent', ['--ivp-hover-bg' as string]: hover?.backgroundColor || 'transparent',
         ...extraStyle,
       }}
     >
@@ -67,8 +68,8 @@ export const PLAYER_CSS = `
 ${EMPHASIS_CSS}
 .ivp-stage { container-type: size; }
 .ivp-rich p { margin: 0 0 .3em } .ivp-rich p:last-child { margin: 0 } .ivp-rich a { color: inherit }
-.ivp-hoverable { transition: transform .15s, opacity .15s }
-.ivp-overlay:hover .ivp-hoverable { transform: scale(var(--ivp-hover-scale)); opacity: var(--ivp-hover-opacity) }
+.ivp-overlay:hover .ivp-hoverable { transform: scale(var(--ivp-hover-scale)); opacity: var(--ivp-hover-opacity); box-shadow: 0 0 0 2px var(--ivp-hover-border); background-color: var(--ivp-hover-bg) }
+.ivp-hoverable { transition: transform .15s, opacity .15s, box-shadow .15s, background-color .15s }
 .ivp-btn { transition: filter .15s, transform .1s } .ivp-btn:hover { filter: brightness(1.1) } .ivp-btn:active { transform: scale(.97) }
 `;
 

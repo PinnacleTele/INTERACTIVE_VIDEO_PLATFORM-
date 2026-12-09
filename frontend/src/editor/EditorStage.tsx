@@ -8,6 +8,7 @@ import { boxAt, Box as OBox, upsertKeyframe } from '../interactive/keyframes';
 import { conditionHolds, Variables } from '../interactive/conditions';
 import { useAppDispatch } from '../store';
 import { E } from '../store/editorSlice';
+import { PRESET_MIME, RESOURCE_MIME } from './addItems';
 
 type DragMode = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'rotate';
 
@@ -36,12 +37,15 @@ interface Props {
   viewAs: Variables | null;
   drawingFor: string | null;
   onTogglePlay: () => void;
+  /** A gallery tile or library resource dropped onto the video, at a point in % of the video. */
+  onDropItem?: (dt: DataTransfer, at: { x: number; y: number }) => void;
   onVideoEvents: {
     onLoadedMetadata: () => void; onPlay: () => void; onPause: () => void; onTimeUpdate: () => void; onSeeked: () => void;
   };
 }
 
-const EditorStage = forwardRef<HTMLVideoElement, Props>(function EditorStage({ video, overlays, selected, time, playing, viewAs, drawingFor, onTogglePlay, onVideoEvents }, videoRef) {
+const EditorStage = forwardRef<HTMLVideoElement, Props>(function EditorStage({ video, overlays, selected, time, playing, viewAs, drawingFor, onTogglePlay, onDropItem, onVideoEvents }, videoRef) {
+  const [dropHover, setDropHover] = useState(false);
   const dispatch = useAppDispatch();
   const stageRef = useRef<HTMLDivElement>(null);
   const drag = useRef<DragState | null>(null);
@@ -149,12 +153,27 @@ const EditorStage = forwardRef<HTMLVideoElement, Props>(function EditorStage({ v
   const end = () => { drag.current = null; setGuides({ v: [], h: [] }); };
 
   return (
-    <Box sx={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#0b0d10', p: 2, boxSizing: 'border-box' }}>
+    <Box sx={(t) => ({
+      width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2.5, boxSizing: 'border-box',
+      // A canvas with a faint dot grid around the video, light or dark with the theme.
+      bgcolor: t.palette.mode === 'dark' ? '#12141b' : '#e8ebf2',
+      backgroundImage: `radial-gradient(${t.palette.mode === 'dark' ? 'rgba(255,255,255,.06)' : 'rgba(30,41,59,.12)'} 1px, transparent 1px)`,
+      backgroundSize: '18px 18px',
+    })}>
       <style>{PLAYER_CSS}</style>
       <Box ref={stageRef} className="ivp-stage" onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+        onDragOver={(e) => { if (onDropItem && (e.dataTransfer.types.includes(PRESET_MIME) || e.dataTransfer.types.includes(RESOURCE_MIME))) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setDropHover(true); } }}
+        onDragLeave={(e) => { if (e.currentTarget === e.target) setDropHover(false); }}
+        onDrop={(e) => {
+          setDropHover(false);
+          if (!onDropItem) return;
+          e.preventDefault();
+          const r = stageRef.current!.getBoundingClientRect();
+          onDropItem(e.dataTransfer, { x: ((e.clientX - r.left) / r.width) * 100, y: ((e.clientY - r.top) / r.height) * 100 });
+        }}
         onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).tagName === 'VIDEO') dispatch(E.select({ id: null })); }}
         onDoubleClick={(e) => { if ((e.target as HTMLElement).tagName === 'VIDEO') onTogglePlay(); }}
-        sx={{ position: 'relative', aspectRatio: `${video?.width || 16} / ${video?.height || 9}`, maxWidth: '100%', maxHeight: '100%', width: '100%', overflow: 'visible', bgcolor: '#000', boxShadow: '0 0 0 1px #2a2f37', userSelect: 'none' }}>
+        sx={{ position: 'relative', aspectRatio: `${video?.width || 16} / ${video?.height || 9}`, maxWidth: '100%', maxHeight: '100%', width: '100%', overflow: 'visible', bgcolor: '#000', boxShadow: dropHover ? '0 0 0 3px #4f8cff' : '0 10px 30px rgba(15,23,42,.25)', borderRadius: '4px', userSelect: 'none', transition: 'box-shadow .15s' }}>
         {video ? (
           <video ref={videoRef} src={video.url} crossOrigin="anonymous" playsInline preload="auto" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }} {...onVideoEvents} />
         ) : (

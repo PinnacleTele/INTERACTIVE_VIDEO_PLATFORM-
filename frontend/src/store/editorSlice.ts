@@ -50,8 +50,9 @@ const slice = createSlice({
       };
       s.past = []; s.future = []; s.dirty = false; s.selected = []; s.selectedChapter = null;
     },
-    markSaved(s, a: PayloadAction<Project>) {
-      s.baseVersion = a.payload.version; s.dirty = false;
+    /** `stillDirty`: the document changed while the save was running, so those edits still need saving. */
+    markSaved(s, a: PayloadAction<Project & { stillDirty?: boolean }>) {
+      s.baseVersion = a.payload.version; s.dirty = !!a.payload.stillDirty;
     },
     /** Push a snapshot before a series of silent changes (drag, resize). */
     checkpoint(s) { record(s); },

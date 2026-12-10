@@ -27,7 +27,7 @@ import SkipNextIcon from '@mui/icons-material/SkipNext';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import VolumeOffIcon from '@mui/icons-material/VolumeOff';
 import { AxiosError } from 'axios';
-import { api, errorMessage } from '../api/client';
+import { api, errorMessage, TOKEN_KEY } from '../api/client';
 import type { Annotation, Overlay, PlayerData, Project, Subtitle, Tag } from '../api/types';
 import { useAppDispatch, useAppSelector } from '../store';
 import { E } from '../store/editorSlice';
@@ -129,23 +129,48 @@ export default function EditorPage() {
   useEffect(() => { if (videoRef.current) { videoRef.current.muted = muted; videoRef.current.playbackRate = rate; } }, [muted, rate]);
 
   /* ---------- save ---------- */
-  const save = useCallback(async (force = false) => {
-    if (!doc || !id || saving || !canEdit) return;
+  const buildPayload = (d: NonNullable<typeof doc>, version: number, force = false) => ({
+    baseVersion: version, force, overlays: d.overlays, chapters: d.chapters,
+    meta: { title: d.meta.title, description: d.meta.description, videoId: d.meta.videoId, settings: d.meta.settings, variables: d.meta.variables, customCss: d.meta.customCss, tags: d.meta.tags },
+  });
+
+  // Latest unsaved state, for the unload/unmount flush below (handlers must not capture stale values).
+  const pending = useRef<{ doc: typeof doc; dirty: boolean; version: number }>({ doc: null, dirty: false, version: 0 });
+  pending.current = { doc, dirty: dirty && canEdit && !conflict, version: baseVersion };
+
+  // The in-flight save, so leaving the editor can wait for it instead of racing it.
+  const inflight = useRef<Promise<boolean> | null>(null);
+
+  /**
+   * Saves the document; resolves true when the server has it. Reads the latest
+   * document and version from `pending`, so a stale callback never sends old data.
+   */
+  const save = useCallback(async (force = false): Promise<boolean> => {
+    if (!id || !canEdit) return false;
+    if (inflight.current) return inflight.current;
+    const sent = pending.current.doc;
+    if (!sent) return false;
     setSaving(true);
-    try {
-      const { data } = await api.put(`/projects/${id}/content`, {
-        baseVersion, force, overlays: doc.overlays, chapters: doc.chapters,
-        meta: { title: doc.meta.title, description: doc.meta.description, videoId: doc.meta.videoId, settings: doc.meta.settings, variables: doc.meta.variables, customCss: doc.meta.customCss, tags: doc.meta.tags },
-      });
-      dispatch(E.markSaved(data));
-      setProject(data);
-      if (data.video?.durationSec && data.videoId !== project?.videoId) setDuration(data.video.durationSec);
-      setConflict(false);
-    } catch (e) {
-      if ((e as AxiosError).response?.status === 409) setConflict(true);
-      else notify(errorMessage(e, 'Save failed'), 'error');
-    } finally { setSaving(false); }
-  }, [doc, id, saving, baseVersion, dispatch, notify, project?.videoId, canEdit]);
+    const run = (async () => {
+      try {
+        const { data } = await api.put(`/projects/${id}/content`, buildPayload(sent, pending.current.version, force));
+        // Edits made while the request was out are not in `data`: keep them marked unsaved.
+        const stillDirty = pending.current.doc !== sent;
+        dispatch(E.markSaved({ ...data, stillDirty }));
+        pending.current = { ...pending.current, dirty: stillDirty && pending.current.dirty, version: data.version };
+        setProject(data);
+        if (data.video?.durationSec && data.videoId !== project?.videoId) setDuration(data.video.durationSec);
+        setConflict(false);
+        return true;
+      } catch (e) {
+        if ((e as AxiosError).response?.status === 409) setConflict(true);
+        else notify(errorMessage(e, 'Save failed'), 'error');
+        return false;
+      } finally { setSaving(false); inflight.current = null; }
+    })();
+    inflight.current = run;
+    return run;
+  }, [id, dispatch, notify, project?.videoId, canEdit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!autosave || !dirty || conflict) return;
@@ -153,11 +178,64 @@ export default function EditorPage() {
     return () => clearTimeout(t);
   }, [autosave, dirty, doc, save, conflict]);
 
+  /**
+   * Leave the editor without losing work: wait for any running save, then save what is
+   * still unsaved, and only navigate once the server has it.
+   */
+  const leave = useCallback(async (path: string) => {
+    if (inflight.current) await inflight.current;
+    if (pending.current.dirty && !(await save())) {
+      notify('Your latest changes could not be saved. Fix the problem or save again before leaving.', 'error');
+      return;
+    }
+    nav(path);
+  }, [save, nav, notify]);
+
+  /**
+   * Last-chance save when the editor goes away without going through `leave`
+   * (tab closed, page reloaded, browser back button, router navigation). A
+   * `keepalive` request is allowed to finish after the page is gone. Browsers cap a
+   * keepalive body at 64 KB; bigger documents rely on the unsaved-changes prompt.
+   */
+  const flush = useCallback((unloading: boolean) => {
+    const p = pending.current;
+    if (!p.dirty || !p.doc || !id) return false;
+    const body = JSON.stringify(buildPayload(p.doc, p.version));
+    const keepalive = body.length < 60_000;
+    if (unloading && !keepalive) return false;
+    const token = localStorage.getItem(TOKEN_KEY);
+    fetch(`${api.defaults.baseURL ?? '/api'}/projects/${id}/content`, {
+      method: 'PUT', keepalive, body,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    }).catch(() => undefined);
+    pending.current = { ...p, dirty: false };
+    return true;
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
-    const h = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
-    window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
-  }, [dirty]);
+    // Ask before closing if there is unsaved work, and start saving it right away.
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!pending.current.dirty) return;
+      save();
+      e.preventDefault(); e.returnValue = '';
+    };
+    // An autosave still running may be cancelled by the browser, so flush regardless;
+    // if both arrive, the server keeps the first and rejects the duplicate (409).
+    const onPageHide = () => { flush(true); };
+    // A page restored from the back/forward cache holds a stale version: reload it.
+    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) window.location.reload(); };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [save, flush]);
+
+  // Unmounting with unsaved work (e.g. browser back button) saves it on the way out.
+  useEffect(() => () => { flush(false); }, [flush]);
 
   /* ---------- keyboard ---------- */
   useEffect(() => {
@@ -213,10 +291,11 @@ export default function EditorPage() {
   } : null), [doc, video, project, subtitles, annotations, projects, tags]);
 
   const publish = async () => {
-    if (dirty) await save();
+    if (inflight.current) await inflight.current;
+    if (pending.current.dirty && !(await save())) return;
     try {
       const { data } = await api.post(`/projects/${id}/${project?.status === 'PUBLISHED' ? 'unpublish' : 'publish'}`);
-      setProject(data); dispatch(E.markSaved(data));
+      setProject(data); dispatch(E.markSaved({ ...data, stillDirty: pending.current.dirty }));
       notify(data.status === 'PUBLISHED' ? 'Published — share the link!' : 'Unpublished');
       if (data.status === 'PUBLISHED') setShare(true);
     } catch (e) { notify(errorMessage(e), 'error'); }
@@ -230,7 +309,7 @@ export default function EditorPage() {
     <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default', overflow: 'hidden' }}>
       <AppBar position="static" color="inherit" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
         <Toolbar variant="dense" sx={{ gap: 1 }}>
-          <Tooltip title="Back to interactive videos"><IconButton edge="start" onClick={() => nav('/projects')}><ArrowBackIcon /></IconButton></Tooltip>
+          <Tooltip title="Back to interactive videos"><IconButton edge="start" onClick={() => leave('/projects')}><ArrowBackIcon /></IconButton></Tooltip>
           <Typography variant="subtitle1" noWrap sx={{ fontWeight: 700, maxWidth: 320 }}>{doc.meta.title}</Typography>
           <Chip size="small" label={project.status === 'PUBLISHED' ? 'Published' : 'Draft'} color={project.status === 'PUBLISHED' ? 'success' : 'default'} />
           <Typography variant="caption" color={dirty ? 'warning.main' : 'text.secondary'}>{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'All changes saved'}</Typography>
@@ -248,7 +327,7 @@ export default function EditorPage() {
           {canEdit && <Button size="small" variant="outlined" startIcon={<SaveIcon />} onClick={() => save()} disabled={!dirty || saving}>Save</Button>}
           {canEdit && <Button size="small" variant="contained" startIcon={<PublicIcon />} onClick={publish}>{project.status === 'PUBLISHED' ? 'Unpublish' : 'Publish'}</Button>}
           <Tooltip title="Share / embed"><IconButton size="small" onClick={() => setShare(true)}><ShareIcon /></IconButton></Tooltip>
-          <Tooltip title="Analytics"><IconButton size="small" onClick={() => nav(`/projects/${id}/analytics`)}><InsightsIcon /></IconButton></Tooltip>
+          <Tooltip title="Analytics"><IconButton size="small" onClick={() => leave(`/projects/${id}/analytics`)}><InsightsIcon /></IconButton></Tooltip>
         </Toolbar>
       </AppBar>
 

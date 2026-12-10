@@ -259,6 +259,8 @@ function AnswersEditor({ value, onChange, refs, single }: { value: any[]; onChan
               <IconButton size="small" onClick={() => onChange(list.filter((_, j) => j !== i))}><DeleteIcon fontSize="small" /></IconButton>
             </Stack>
             <TextField size="small" label="Feedback after answering" value={a.feedback ?? ''} onChange={(e) => set(i, { feedback: e.target.value })} />
+            <TextField size="small" label="Voice keywords (comma separated)" placeholder="e.g. yes, happy, satisfied" value={a.keywords ?? ''} onChange={(e) => set(i, { keywords: e.target.value })}
+              helperText="Spoken phrases that pick this answer, besides its text" />
             {single && (
               <>
                 <ActionEditor refs={refs} allowed={['', 'pause', 'openUrl', 'jumpToTime', 'jumpToHypervideo', 'setVariable']}

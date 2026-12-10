@@ -130,7 +130,7 @@ export const OVERLAY_TYPES: OverlayTypeDef[] = [
     defaults: {
       questionType: 'multipleChoice', question: 'What would you like to see next?',
       answers: [{ id: uid(), text: 'Option A', correct: true, action: '', actionTarget: '', feedback: '' }, { id: uid(), text: 'Option B', correct: false, action: '', actionTarget: '', feedback: '' }],
-      ratingScale: 5, showResult: true, allowSkip: false, submitLabel: 'Submit', backgroundColor: 'rgba(18,18,18,0.92)', textColor: '#ffffff', accentColor: '#2196f3',
+      ratingScale: 5, showResult: true, allowSkip: false, voiceInput: false, voiceAutoStart: true, voiceLang: 'en-IN', submitLabel: 'Submit', backgroundColor: 'rgba(18,18,18,0.92)', textColor: '#ffffff', accentColor: '#2196f3',
       onAnswered: { action: '', actionTarget: '', feedback: '' }, fontSize: 3.2,
     },
     fields: [
@@ -140,6 +140,9 @@ export const OVERLAY_TYPES: OverlayTypeDef[] = [
       { key: 'ratingScale', label: 'Rating steps', kind: 'slider', min: 2, max: 10, step: 1, when: (a) => a.questionType === 'rating' },
       { key: 'showResult', label: 'Show right/wrong + feedback', kind: 'switch' },
       { key: 'allowSkip', label: 'Allow skipping', kind: 'switch' },
+      { key: 'voiceInput', label: 'Allow spoken answers (microphone)', kind: 'switch', when: (a) => a.questionType !== 'freeText', help: 'Viewers can say an answer. It matches the answer text or its voice keywords; ratings match a spoken number.' },
+      { key: 'voiceAutoStart', label: 'Start listening automatically', kind: 'switch', when: (a) => !!a.voiceInput && a.questionType !== 'freeText' },
+      { key: 'voiceLang', label: 'Speech language', kind: 'select', options: [{ value: 'en-IN', label: 'English (India)' }, { value: 'en-US', label: 'English (US)' }, { value: 'en-GB', label: 'English (UK)' }, { value: 'hi-IN', label: 'Hindi' }], when: (a) => !!a.voiceInput && a.questionType !== 'freeText' },
       { key: 'submitLabel', label: 'Submit label', kind: 'text' },
       { key: 'fontSize', label: 'Font size (% of video height)', kind: 'slider', min: 1.5, max: 8, step: 0.1 },
       { key: 'backgroundColor', label: 'Background', kind: 'color' },

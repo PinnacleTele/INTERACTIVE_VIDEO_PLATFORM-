@@ -13,6 +13,7 @@ import { safeEmbed } from './utils';
 import { TYPE_MAP } from './overlayTypes';
 import { AnimPhase, presetDef, strokeProgress, textUnitStyle } from './animations';
 import { ARROW_DIRECTIONS, blockArrow, cloud, speechBubble } from './textShapes';
+import { matchAnswer, matchRating, useSpeechAnswer } from './voice';
 
 export interface QuizResult {
   answers: string[];
@@ -327,7 +328,7 @@ function HotspotOverlay({ a, draw = 1 }: { a: Record<string, any>; draw?: number
 }
 
 function QuizOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: RenderCtx }) {
-  const answers: { id?: string; text: string; correct?: boolean; action?: string; actionTarget?: string; actionTargetTime?: number; feedback?: string; set?: Record<string, unknown> }[] = a.answers ?? [];
+  const answers: { id?: string; text: string; keywords?: string; correct?: boolean; action?: string; actionTarget?: string; actionTargetTime?: number; feedback?: string; set?: Record<string, unknown> }[] = a.answers ?? [];
   const qt = a.questionType ?? 'multipleChoice';
   const [sel, setSel] = useState<number[]>([]);
   const [text, setText] = useState('');
@@ -336,8 +337,9 @@ function QuizOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: R
   const accent = a.accentColor ?? '#2196f3';
   const disabled = ctx.editing || !!result;
 
-  const submit = () => {
+  const submit = (pick: number[] = sel, rate: number = rating) => {
     if (ctx.editing) return;
+    const sel = pick, rating = rate;
     let correct: boolean | null = null;
     let action: Action;
     let feedback = '';
@@ -364,6 +366,25 @@ function QuizOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: R
     ctx.onQuiz(o, { answers: answerTexts, correct, value: qt === 'rating' ? rating : undefined, action });
     if (!a.showResult || (!feedback && correct === null)) { ctx.setAnswered(o.id, { ...r, continued: true }); ctx.onActions([action], o); }
   };
+  // Spoken answers: pick the matching option (or rating) and submit it.
+  const voiceOn = !!a.voiceInput && !ctx.editing && !result && ['multipleChoice', 'multiSelect', 'rating'].includes(qt);
+  const voice = useSpeechAnswer(a.voiceLang || 'en-IN', (alts) => {
+    if (qt === 'rating') {
+      const n = matchRating(alts, a.ratingScale ?? 5);
+      if (!n) return false;
+      setRating(n); submit([], n); return true;
+    }
+    const i = matchAnswer(alts, answers);
+    if (i < 0) return false;
+    setSel([i]); submit([i]); return true;
+  });
+  const { listen, stop } = voice;
+  useEffect(() => {
+    if (voiceOn && a.voiceAutoStart !== false) { const t = setTimeout(listen, 400); return () => clearTimeout(t); }
+    return undefined;
+  }, [voiceOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (result) stop(); }, [result, stop]);
+
   const cont = () => { if (!result) return; ctx.setAnswered(o.id, { ...result, continued: true }); ctx.onActions([result.action], o); };
   const skip = () => { ctx.setAnswered(o.id, { picked: [], correct: null, feedback: '', action: { type: 'play' }, continued: true }); ctx.onActions([{ type: 'play' }], o); };
 
@@ -405,8 +426,22 @@ function QuizOverlay({ o, a, ctx }: { o: Overlay; a: Record<string, any>; ctx: R
       )}
       {!result && (
         <div style={{ display: 'flex', gap: '0.5em', marginTop: '0.4em' }}>
-          <button onClick={submit} disabled={ctx.editing} style={{ ...btn(true), textAlign: 'center', background: accent, color: '#fff', border: 'none', flex: 1 }}>{a.submitLabel || 'Submit'}</button>
+          <button onClick={() => submit()} disabled={ctx.editing} style={{ ...btn(true), textAlign: 'center', background: accent, color: '#fff', border: 'none', flex: 1 }}>{a.submitLabel || 'Submit'}</button>
           {a.allowSkip && <button onClick={skip} disabled={ctx.editing} style={{ ...btn(false), textAlign: 'center', width: 'auto' }}>Skip</button>}
+        </div>
+      )}
+      {a.voiceInput && !result && voice.state !== 'unsupported' && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6em', marginTop: '0.6em', fontSize: '0.85em' }}>
+          <button onClick={listen} disabled={ctx.editing || voice.state === 'listening'} aria-label="Answer by voice"
+            style={{ ...btn(voice.state === 'listening'), width: 'auto', margin: 0, padding: '0.35em 0.8em', textAlign: 'center', whiteSpace: 'nowrap' }}>
+            {voice.state === 'listening' ? '● Listening…' : '🎤 Speak'}
+          </button>
+          <span style={{ opacity: 0.8 }}>
+            {voice.state === 'listening' ? 'Say your answer now'
+              : voice.state === 'nomatch' ? (voice.heard ? `Heard "${voice.heard}". Please try again or tap an answer.` : 'Didn\'t catch that. Try again or tap an answer.')
+              : voice.state === 'error' ? 'Microphone unavailable. Please tap an answer.'
+              : 'Answer by voice or tap'}
+          </span>
         </div>
       )}
       {result?.continued && <div style={{ opacity: 0.7, marginTop: '0.5em' }}>Answered ✓</div>}

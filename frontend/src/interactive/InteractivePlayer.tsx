@@ -174,7 +174,15 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
           else { v?.pause(); window.open(url, a.newTab === false ? '_self' : '_blank', 'noopener,noreferrer'); }
           break;
         }
-        case 'jumpToTime': seek(Number(a.target) || 0, true); break;
+        case 'jumpToTime': {
+          // Going back (replay, "start again", review) re-arms the questions ahead of the
+          // target, so they pause and ask again instead of showing "Answered".
+          const to = Number(a.target) || 0;
+          const ahead = new Set(data.overlays.filter((o) => o.start >= to).map((o) => o.id));
+          setAnsweredState((cur) => Object.fromEntries(Object.entries(cur).filter(([id]) => !ahead.has(id))));
+          seek(to, true);
+          break;
+        }
         case 'nextChapter': {
           const now = v?.currentTime ?? 0;
           const next = data.chapters.find((c) => c.start > now + 0.2);
@@ -194,7 +202,7 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
         default: break;
       }
     }
-  }, [seek, data.chapters, data.links, onBranch, t]);
+  }, [seek, data.chapters, data.links, data.overlays, onBranch, t]);
 
   const activeOverlays = useMemo(() => data.overlays.filter((o) => {
     if (o.hidden) return false;

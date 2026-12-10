@@ -55,6 +55,13 @@ export function UploadDialog({ open, onClose, onUploaded }: { open: boolean; onC
     }
     setBusy(false);
   };
+  // Closing or reloading the tab cancels an upload that is still running; warn first.
+  useEffect(() => {
+    if (!busy) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [busy]);
   const close = () => { if (busy) return; setItems([]); onClose(); };
   return (
     <Dialog open={open} onClose={close} maxWidth="sm" fullWidth>

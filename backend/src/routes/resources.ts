@@ -8,6 +8,7 @@ import { requireRole } from '../middleware/auth';
 import { decodeDataUrl, effectiveMime, safeExt, upload } from '../lib/upload';
 import { storage } from '../storage';
 import { newId } from '../lib/util';
+import { assertCanStore, checkUploadSize } from '../lib/limits';
 
 /** Resource library: uploaded images / audio / pdf / extra videos and URL based embeds. */
 const r = Router();
@@ -30,12 +31,13 @@ r.get('/', ah(async (req, res) => {
   res.json(items.map(serialize));
 }));
 
-r.post('/upload', requireRole('EDITOR'), upload.single('file'), ah(async (req, res) => {
+r.post('/upload', requireRole('EDITOR'), checkUploadSize, upload.single('file'), ah(async (req, res) => {
   const file = req.file;
   if (!file) throw new HttpError(400, 'No file uploaded');
   file.mimetype = effectiveMime(file);
   const type = typeFromMime(file.mimetype);
   if (!type) { await fsp.unlink(file.path).catch(() => undefined); throw new HttpError(400, `Unsupported file type ${file.mimetype}`); }
+  try { await assertCanStore(req.user!.orgId, file.size); } catch (e) { await fsp.unlink(file.path).catch(() => undefined); throw e; }
   const id = newId();
   const stored = await storage.putFile(file.path, `${req.user!.orgId}/resources/${id}${safeExt(file.originalname, '')}`, file.mimetype);
   const thumb = decodeDataUrl(req.body.thumbnail);

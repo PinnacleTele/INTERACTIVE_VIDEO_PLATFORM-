@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Card, CardContent, Grid, Stack, TextField, Typography } from '@mui/material';
 import { api, errorMessage } from '../api/client';
 import PageHeader from '../components/PageHeader';
@@ -6,6 +6,9 @@ import { useNotify } from '../components/Notify';
 import { useAppDispatch, useAppSelector } from '../store';
 import { setOrganization, setUser } from '../store/authSlice';
 import { useCan } from '../components/hooks';
+import StorageBar from '../components/StorageBar';
+import type { StorageLimits } from '../api/types';
+import { formatBytes, formatMinutes } from '../interactive/utils';
 
 export default function SettingsPage() {
   const { user, organization } = useAppSelector((s) => s.auth);
@@ -19,6 +22,9 @@ export default function SettingsPage() {
   const saveProfile = async () => { try { const { data } = await api.put('/auth/me', profile); dispatch(setUser(data.user)); notify('Profile saved'); } catch (e) { notify(errorMessage(e), 'error'); } };
   const savePw = async () => { try { await api.put('/auth/me', pw); setPw({ currentPassword: '', newPassword: '' }); notify('Password changed'); } catch (e) { notify(errorMessage(e), 'error'); } };
   const saveOrg = async () => { try { const { data } = await api.put('/organization', { name: orgName }); dispatch(setOrganization(data)); notify('Organization saved'); } catch (e) { notify(errorMessage(e), 'error'); } };
+
+  const [limits, setLimits] = useState<StorageLimits | null>(null);
+  useEffect(() => { if (!user?.isSuperAdmin) api.get('/organization/usage').then((r) => setLimits(r.data)).catch(() => undefined); }, [user?.isSuperAdmin]);
 
   return (
     <>
@@ -55,6 +61,23 @@ export default function SettingsPage() {
             </Stack>
           </CardContent></Card>
         </Grid>
+        {limits && (
+          <Grid item xs={12} md={6}>
+            <Card><CardContent>
+              <Typography variant="h6" gutterBottom>Storage</Typography>
+              <StorageBar used={limits.usage.used} quota={limits.quotaBytes} />
+              <Stack spacing={0.5} sx={{ mt: 2 }}>
+                <Typography variant="body2" color="text.secondary">Uploaded videos: {formatBytes(limits.usage.videos)}</Typography>
+                <Typography variant="body2" color="text.secondary">Optimized versions (1080p / 720p): {formatBytes(limits.usage.renditions)}</Typography>
+                <Typography variant="body2" color="text.secondary">Resources (images, audio, PDFs…): {formatBytes(limits.usage.resources)}</Typography>
+              </Stack>
+              <Typography variant="body2" sx={{ mt: 2 }}>
+                Limits: up to {formatBytes(limits.maxUploadBytes)} per file{limits.maxVideoSec ? `, videos up to ${formatMinutes(limits.maxVideoSec)}` : ''}.
+                {limits.quotaBytes != null && ' Need more space? Ask your platform administrator.'}
+              </Typography>
+            </CardContent></Card>
+          </Grid>
+        )}
       </Grid>
     </>
   );

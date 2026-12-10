@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
+import { config } from './config';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) {
@@ -21,7 +22,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return res.status(err.status).json({ error: err.message, details: err.details });
   }
   const e = err as { code?: string; message?: string };
-  if (e?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'File too large' });
+  if (e?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: `File too large: the limit is ${config.maxUploadMb >= 1024 ? `${+(config.maxUploadMb / 1024).toFixed(1)} GB` : `${config.maxUploadMb} MB`} per file.` });
   if (e?.code === 'P2002') return res.status(409).json({ error: 'Already exists' });
   console.error(err);
   return res.status(500).json({ error: 'Internal server error' });

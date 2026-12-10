@@ -1,14 +1,14 @@
 import { config } from '../lib/config';
 import { LocalStorageProvider } from './LocalStorageProvider';
+import { S3StorageProvider } from './S3StorageProvider';
 import { StorageProvider } from './StorageProvider';
 
 function createStorage(): StorageProvider {
   switch (config.storageDriver) {
     case 'local':
-      return new LocalStorageProvider(config.storageDir, config.publicBaseUrl);
+      return new LocalStorageProvider(config.storageDir, config.publicBaseUrl, config.cdnBaseUrl);
     case 's3':
-      // Plug an S3StorageProvider implementing StorageProvider here (e.g. with @aws-sdk/client-s3).
-      throw new Error('S3 storage driver not implemented yet; set STORAGE_DRIVER=local');
+      return new S3StorageProvider(config.s3, config.publicBaseUrl, config.cdnBaseUrl);
     default:
       throw new Error(`Unknown storage driver ${config.storageDriver}`);
   }

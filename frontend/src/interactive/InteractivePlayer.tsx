@@ -8,6 +8,7 @@ import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
 import ClosedCaptionIcon from '@mui/icons-material/ClosedCaption';
 import SpeedIcon from '@mui/icons-material/Speed';
+import HdIcon from '@mui/icons-material/Hd';
 import ViewSidebarIcon from '@mui/icons-material/ViewSidebar';
 import ReplayIcon from '@mui/icons-material/Replay';
 import Replay10Icon from '@mui/icons-material/Replay10';
@@ -19,6 +20,10 @@ import { animationStyle, emphasisClass, EMPHASIS_CSS, visibleWindow } from './an
 import OverlayContent, { QuizResult, RenderCtx } from './OverlayContent';
 import { parseVTT, cueText, Cue } from './vtt';
 import { formatTime, safeLink } from './utils';
+import YouTubeMedia, { isYouTube } from './youtube';
+import InteractionRail from './InteractionRail';
+import TouchAppIcon from '@mui/icons-material/TouchApp';
+import { useMediaQuery } from '@mui/material';
 
 export type TrackFn = (type: string, data?: { overlayId?: string | null; videoTime?: number; data?: Record<string, unknown> }) => void;
 
@@ -84,6 +89,9 @@ function useSessionId() {
 
 export default function InteractivePlayer({ data, mode, initialTime, initialVars, onBranch, track, height }: InteractivePlayerProps) {
   const s = data.settings;
+  // YouTube videos play in YouTube's own player; interactive elements go in a panel beside it.
+  const yt = isYouTube(data.video) ? data.video.externalId! : null;
+  const narrow = useMediaQuery('(max-width:760px)');
   const videoRef = useRef<HTMLVideoElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [time, setTime] = useState(0);
@@ -102,12 +110,32 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
   const [answered, setAnsweredState] = useState<Record<string, unknown>>({});
   const [forced, setForced] = useState<Record<string, boolean>>({});
   const [subLang, setSubLang] = useState<string>(s.defaultSubtitle || data.subtitles.find((x) => x.isDefault)?.language || '');
-  const [panelOpen, setPanelOpen] = useState(s.panelPosition !== 'hidden' && (s.panels.chapters || s.panels.transcript || s.panels.annotations));
-  const availableTabs = (['chapters', 'transcript', 'annotations'] as const).filter((t) =>
-    s.panels[t] && (t === 'chapters' ? data.chapters.length : t === 'transcript' ? data.subtitles.length : data.annotations.length));
+  const [panelOpen, setPanelOpen] = useState(!!yt || (s.panelPosition !== 'hidden' && (s.panels.chapters || s.panels.transcript || s.panels.annotations)));
+  const availableTabs = [...(yt ? ['interact' as const] : []), ...(['chapters', 'transcript', 'annotations'] as const).filter((t) =>
+    s.panels[t] && (t === 'chapters' ? data.chapters.length : t === 'transcript' ? data.subtitles.length : data.annotations.length))];
   const [tab, setTab] = useState<string>(availableTabs[0] ?? 'chapters');
   const [ccAnchor, setCcAnchor] = useState<HTMLElement | null>(null);
   const [speedAnchor, setSpeedAnchor] = useState<HTMLElement | null>(null);
+
+  /* ---------- quality: converted 1080p / 720p versions (or the original) ---------- */
+  const sources = useMemo(() => data.video.sources?.length ? data.video.sources : [{ label: 'Original', height: 0, url: data.video.url }], [data.video]);
+  const [quality, setQuality] = useState<string>('auto'); // 'auto' or a source label
+  const [qualityAnchor, setQualityAnchor] = useState<HTMLElement | null>(null);
+  const autoSource = useMemo(() => {
+    // Small player, data saver or a slow connection: prefer 720p.
+    const conn = (navigator as unknown as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    const small = (rootRef.current?.clientWidth ?? window.innerWidth) < 900;
+    const slow = !!conn?.saveData || ['slow-2g', '2g', '3g'].includes(conn?.effectiveType ?? '');
+    return (small || slow ? sources.find((x) => x.height && x.height <= 720) : undefined) ?? sources[0];
+  }, [sources]);
+  const source = quality === 'auto' ? autoSource : sources.find((x) => x.label === quality) ?? autoSource;
+  // Switching versions reloads the video: carry over the position and play state.
+  const resume = useRef<{ time: number; play: boolean } | null>(null);
+  const pickQuality = (q: string) => {
+    const v = videoRef.current;
+    if (v) resume.current = { time: v.currentTime, play: !v.paused };
+    setQuality(q); setQualityAnchor(null);
+  };
   const [transcriptQuery, setTranscriptQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const prevTime = useRef(0);
@@ -223,7 +251,10 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
       if (o.hidden || !conditionHolds(o.condition, vars)) continue;
       if (prev < o.start && now >= o.start) {
         if (o.events?.onStart?.length) runActions(o.events.onStart, o);
-        if (o.pause && !answered[o.id]) { videoRef.current?.pause(); if (videoRef.current) videoRef.current.currentTime = o.start; }
+        if (o.pause && !answered[o.id]) {
+          videoRef.current?.pause(); if (videoRef.current) videoRef.current.currentTime = o.start;
+          if (yt) { setPanelOpen(true); setTab('interact'); }
+        }
       }
       if (prev < o.end && now >= o.end && o.events?.onEnd?.length) runActions(o.events.onEnd, o);
     }
@@ -319,8 +350,9 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
   const activeChapter = [...data.chapters].reverse().find((c) => time >= c.start);
   const scopeClass = `ivp-p-${data.id.replace(/[^a-z0-9]/gi, '').slice(0, 12)}`;
   const pos = (sec: number) => `${Math.max(0, Math.min(100, ((sec - clipIn) / span) * 100))}%`;
-  const showPanel = panelOpen && availableTabs.length > 0 && s.panelPosition !== 'hidden';
-  const side = s.panelPosition === 'bottom' ? 'column' : 'row';
+  const showPanel = panelOpen && availableTabs.length > 0 && (!!yt || s.panelPosition !== 'hidden');
+  const side = s.panelPosition === 'bottom' || (yt && narrow) ? 'column' : 'row';
+  const replay = () => { progressSent.current.clear(); setAnsweredState({}); seek(clipIn, true); };
 
   const annotationRow = (a: Annotation) => {
     const active = time >= a.start && time <= a.end;
@@ -352,14 +384,28 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
             {activeChapter && <Chip size="small" label={activeChapter.title} sx={{ bgcolor: activeChapter.color, color: '#fff' }} />}
           </Box>
         )}
-        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#000', position: 'relative' }}>
-          {/* Stage: keeps the video's aspect ratio so overlay percentages match the picture. */}
-          <Box className="ivp-stage" sx={{ position: 'relative', aspectRatio: `${data.video.width || 16} / ${data.video.height || 9}`, maxWidth: '100%', maxHeight: '100%', width: '100%', height: 'auto', overflow: 'hidden' }}
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#000', position: 'relative', containerType: 'size' }}>
+          {/* Stage: exactly the size of the picture (largest box of the video's shape that fits), so overlays never sit on black bars. */}
+          <Box className="ivp-stage" sx={{ position: 'relative', aspectRatio: `${data.video.width || 16} / ${data.video.height || 9}`,
+            width: `min(100cqw, 100cqh * ${(data.video.width || 16) / (data.video.height || 9)})`, height: 'auto', overflow: 'hidden' }}
             onClick={(e) => { if ((e.target as HTMLElement).tagName === 'VIDEO') togglePlay(); }}>
+            {yt ? (
+              <YouTubeMedia ref={videoRef} videoId={yt}
+                onLoadedMetadata={onLoaded}
+                onPlay={() => { setPlaying(true); setEnded(false); if (firstPlay.current) { firstPlay.current = false; t('PLAY'); } }}
+                onPause={() => { setPlaying(false); setTime(videoRef.current?.currentTime ?? 0); }}
+                onSeeked={() => setTime(videoRef.current?.currentTime ?? 0)}
+                onTimeUpdate={() => { if (!playing) setTime(videoRef.current?.currentTime ?? 0); }}
+                onEnded={handleEnd} />
+            ) : (<>
             <video
-              ref={videoRef} src={data.video.url} poster={data.video.thumbnailUrl ?? undefined} playsInline preload="auto"
+              ref={videoRef} src={source.url} poster={data.video.thumbnailUrl ?? undefined} playsInline preload="auto"
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
-              onLoadedMetadata={onLoaded}
+              onLoadedMetadata={(e) => {
+                const r = resume.current;
+                if (r) { resume.current = null; const v = e.currentTarget; v.currentTime = r.time; v.playbackRate = rate; if (r.play) v.play().catch(() => undefined); return; }
+                onLoaded();
+              }}
               onPlay={() => { setPlaying(true); setEnded(false); if (firstPlay.current) { firstPlay.current = false; t('PLAY'); } }}
               onPause={() => { setPlaying(false); setTime(videoRef.current?.currentTime ?? 0); }}
               onSeeked={() => setTime(videoRef.current?.currentTime ?? 0)}
@@ -367,7 +413,9 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
               onEnded={handleEnd}
             />
             {activeOverlays.map((o) => (
-              <OverlayBox key={o.id} o={o} time={time} playing={playing} ctx={ctx} onClick={(e) => { e.stopPropagation(); onOverlayClick(o); }}
+              // Shown on demand (showOverlay) outside its own time span: draw it as it looks once its entrance has played.
+              <OverlayBox key={o.id} o={o} playing={playing} ctx={ctx}
+                time={forced[o.id] && (time < o.start || time > o.end) ? o.start + Math.min(1.5, (o.end - o.start) / 2) : time} onClick={(e) => { e.stopPropagation(); onOverlayClick(o); }}
                 extraStyle={{ cursor: (o.events?.onClick?.length ?? 0) > 0 ? 'pointer' : undefined, pointerEvents: o.type === 'cursor' ? 'none' : undefined }} />
             ))}
             {activeCue && (
@@ -389,9 +437,16 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
               </Box>
             )}
             {toast && <Box sx={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 960, bgcolor: 'rgba(0,0,0,.85)', color: '#fff', px: 2, py: 1, borderRadius: 1 }}>{toast}</Box>}
+            </>)}
           </Box>
         </Box>
-        {s.showControls && (
+        {/* YouTube videos use YouTube's own controls; only the panel toggle is added below the player. */}
+        {yt && !showPanel && (
+          <Box sx={{ bgcolor: dark ? '#0d0f12' : '#fff', px: 1.5, py: 0.5, display: 'flex', justifyContent: 'flex-end' }}>
+            <Button size="small" startIcon={<TouchAppIcon />} onClick={() => setPanelOpen(true)} sx={{ color: accent }}>Show offers & questions</Button>
+          </Box>
+        )}
+        {s.showControls && !yt && (
           <Box sx={{ bgcolor: dark ? '#0d0f12' : '#fff', px: 1.5, pt: 0.5, pb: 0.5 }}>
             {/* Progress bar with chapter, overlay and annotation markers */}
             <Box sx={{ position: 'relative', height: 22 }}>
@@ -417,6 +472,17 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
               <Slider size="small" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(_, v) => { setVolume(v as number); setMuted(v === 0); }} sx={{ width: 70, color: fg, display: { xs: 'none', sm: 'block' } }} aria-label="Volume" />
               <Typography variant="caption" sx={{ ml: 1, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{formatTime(time - clipIn)} / {formatTime(span)}</Typography>
               <Box sx={{ flex: 1 }} />
+              {sources.length > 1 && (
+                <>
+                  <Tooltip title={`Quality: ${quality === 'auto' ? `Auto (${source.label})` : source.label}`}>
+                    <IconButton size="small" onClick={(e) => setQualityAnchor(e.currentTarget)} sx={{ color: fg }} aria-label="Quality"><HdIcon fontSize="small" /></IconButton>
+                  </Tooltip>
+                  <Menu anchorEl={qualityAnchor} open={!!qualityAnchor} onClose={() => setQualityAnchor(null)} container={rootRef.current}>
+                    <MenuItem selected={quality === 'auto'} onClick={() => pickQuality('auto')}>Auto ({autoSource.label})</MenuItem>
+                    {sources.map((x) => <MenuItem key={x.label} selected={quality === x.label} onClick={() => pickQuality(x.label)}>{x.label}</MenuItem>)}
+                  </Menu>
+                </>
+              )}
               <IconButton size="small" onClick={(e) => setSpeedAnchor(e.currentTarget)} sx={{ color: fg }} aria-label="Speed"><SpeedIcon fontSize="small" /></IconButton>
               <Menu anchorEl={speedAnchor} open={!!speedAnchor} onClose={() => setSpeedAnchor(null)} container={rootRef.current}>
                 {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => <MenuItem key={r} selected={r === rate} onClick={() => { setRate(r); setSpeedAnchor(null); }}>{r}×</MenuItem>)}
@@ -437,13 +503,18 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
         )}
       </Box>
       {showPanel && (
-        <Box sx={{ width: side === 'row' ? { xs: 260, md: 340 } : '100%', height: side === 'column' ? 240 : 'auto', bgcolor: panelBg, display: 'flex', flexDirection: 'column', borderLeft: side === 'row' ? '1px solid' : 'none', borderTop: side === 'column' ? '1px solid' : 'none', borderColor: dark ? '#262b33' : '#ddd' }}>
+        <Box sx={{ width: side === 'row' ? (yt ? { xs: 300, md: 380 } : { xs: 260, md: 340 }) : '100%', height: side === 'column' ? (yt ? '52%' : 240) : 'auto', flexShrink: 0, bgcolor: panelBg, display: 'flex', flexDirection: 'column', borderLeft: side === 'row' ? '1px solid' : 'none', borderTop: side === 'column' ? '1px solid' : 'none', borderColor: dark ? '#262b33' : '#ddd' }}>
           <Tabs value={availableTabs.includes(tab as never) ? tab : availableTabs[0]} onChange={(_, v) => setTab(v)} variant="fullWidth" sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40, color: fg, opacity: 0.7 }, '& .Mui-selected': { color: `${accent} !important`, opacity: 1 }, '& .MuiTabs-indicator': { bgcolor: accent } }}>
+            {availableTabs.includes('interact') && <Tab value="interact" label="Shop & interact" />}
             {availableTabs.includes('chapters') && <Tab value="chapters" label="Chapters" />}
             {availableTabs.includes('transcript') && <Tab value="transcript" label="Transcript" />}
             {availableTabs.includes('annotations') && <Tab value="annotations" label="Notes" />}
           </Tabs>
           <Box sx={{ flex: 1, overflow: 'auto', p: 1.5 }}>
+            {tab === 'interact' && (
+              <InteractionRail overlays={data.overlays.filter((o) => conditionHolds(o.condition, vars))} active={activeOverlays} ctx={ctx} time={time} fg={fg} accent={accent}
+                ended={ended} endMessage={s.endAction?.message} onReplay={replay} onClick={onOverlayClick} onSeek={(x) => seek(x, true)} />
+            )}
             {tab === 'chapters' && data.chapters.map((c, i) => {
               const active = activeChapter?.id === c.id;
               return (

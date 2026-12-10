@@ -1,10 +1,10 @@
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
-import { ByteRange, StorageProvider, StoredObject } from './StorageProvider';
+import { ByteRange, mediaUrl, StorageProvider, StoredObject } from './StorageProvider';
 
 export class LocalStorageProvider implements StorageProvider {
-  constructor(private root: string, private baseUrl: string) {
+  constructor(private root: string, private baseUrl: string, private cdnBaseUrl = '') {
     fs.mkdirSync(root, { recursive: true });
   }
 
@@ -43,8 +43,12 @@ export class LocalStorageProvider implements StorageProvider {
     }
   }
 
-  createReadStream(key: string, range?: ByteRange) {
+  async openRead(key: string, range?: ByteRange) {
     return fs.createReadStream(this.resolve(key), range ? { start: range.start, end: range.end } : undefined);
+  }
+
+  async downloadTo(key: string, dest: string) {
+    await fsp.copyFile(this.resolve(key), dest);
   }
 
   async delete(key: string) {
@@ -52,6 +56,6 @@ export class LocalStorageProvider implements StorageProvider {
   }
 
   publicUrl(key: string) {
-    return `${this.baseUrl}/api/media/${key.split('/').map(encodeURIComponent).join('/')}`;
+    return this.cdnBaseUrl ? `${this.cdnBaseUrl}/${key}` : mediaUrl(this.baseUrl, key);
   }
 }

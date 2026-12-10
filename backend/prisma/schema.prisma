@@ -27,6 +27,8 @@ model Organization {
   settings  Json     @default("{}")
   /// when true, the tenant is frozen: its users (except platform super-admins) cannot sign in or use the API
   suspended Boolean  @default(false)
+  /// storage limit in MB for all of the org's videos, conversions and resources; null = unlimited
+  storageQuotaMb Int? @default(10240)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -77,6 +79,17 @@ model Video {
   width          Int?
   height         Int?
   tags           String[]     @default([])
+  /// background conversion: none | queued | processing | ready | failed
+  processingStatus String     @default("none")
+  processingError  String?
+  /// converted versions [{label, height, key, sizeBytes}], best first
+  renditions       Json       @default("[]")
+  renditionsBytes  BigInt     @default(0)
+  /// file (uploaded) | youtube (played in YouTube's player; nothing stored)
+  sourceType       String     @default("file")
+  /// YouTube video id when sourceType = youtube
+  externalId       String?
+  externalThumbnailUrl String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 

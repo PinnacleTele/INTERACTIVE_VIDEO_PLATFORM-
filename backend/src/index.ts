@@ -7,6 +7,7 @@ import { errorHandler } from './lib/errors';
 import { requireAuth, requireSuperAdmin, denySuperAdminWrite } from './middleware/auth';
 import { prisma } from './lib/prisma';
 import { seed } from './seed';
+import { resumeConversions } from './lib/transcode';
 import auth from './routes/auth';
 import admin from './routes/admin';
 import users from './routes/users';
@@ -47,4 +48,7 @@ app.use(errorHandler);
 
 seed()
   .catch((e) => console.error('Seed failed', e))
-  .finally(() => app.listen(config.port, () => console.log(`API listening on :${config.port}`)));
+  .finally(() => {
+    app.listen(config.port, () => console.log(`API listening on :${config.port}`));
+    resumeConversions().catch((e) => console.error('Could not resume conversions', e));
+  });

@@ -23,6 +23,9 @@ export function parseTime(str: string): number | null {
   return parts.reduce((acc, p) => acc * 60 + p, 0);
 }
 
+/** "1 minute" / "30 minutes" from seconds. */
+export const formatMinutes = (sec: number) => { const m = Math.round(sec / 60); return `${m} minute${m === 1 ? '' : 's'}`; };
+
 export const formatBytes = (n: number) => {
   if (!n) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];

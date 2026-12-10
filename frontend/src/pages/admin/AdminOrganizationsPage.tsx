@@ -13,6 +13,8 @@ import PageHeader from '../../components/PageHeader';
 import { useNotify } from '../../components/Notify';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useAppSelector } from '../../store';
+import StorageBar from '../../components/StorageBar';
+import StorageIcon from '@mui/icons-material/Storage';
 
 interface CreateState { name: string; withOwner: boolean; ownerName: string; ownerEmail: string; ownerPassword: string }
 const emptyCreate: CreateState = { name: '', withOwner: true, ownerName: '', ownerEmail: '', ownerPassword: '' };
@@ -23,6 +25,7 @@ export default function AdminOrganizationsPage() {
   const [create, setCreate] = useState<CreateState | null>(null);
   const [del, setDel] = useState<OrgSummary | null>(null);
   const [detail, setDetail] = useState<OrgDetail | null>(null);
+  const [quota, setQuota] = useState<{ org: OrgSummary; gb: string; unlimited: boolean } | null>(null);
   const me = useAppSelector((s) => s.auth.user);
   const notify = useNotify();
 
@@ -42,6 +45,13 @@ export default function AdminOrganizationsPage() {
     try { await api.put(`/admin/organizations/${o.id}`, { suspended: !o.suspended }); load(); notify(o.suspended ? 'Reactivated' : 'Suspended'); }
     catch (e) { notify(errorMessage(e), 'error'); }
   };
+  const saveQuota = async () => {
+    if (!quota) return;
+    try {
+      await api.put(`/admin/organizations/${quota.org.id}`, { storageQuotaMb: quota.unlimited ? null : Math.round(Number(quota.gb) * 1024) });
+      setQuota(null); load(); notify('Storage limit saved');
+    } catch (e) { notify(errorMessage(e), 'error'); }
+  };
   const openDetail = (o: OrgSummary) => api.get(`/admin/organizations/${o.id}`).then((r) => setDetail(r.data)).catch((e) => notify(errorMessage(e), 'error'));
 
   return (
@@ -54,7 +64,7 @@ export default function AdminOrganizationsPage() {
 
       <Card>
         <Table>
-          <TableHead><TableRow><TableCell>Organization</TableCell><TableCell>Users</TableCell><TableCell>Videos</TableCell><TableCell>Interactive</TableCell><TableCell>Resources</TableCell><TableCell>Status</TableCell><TableCell>Created</TableCell><TableCell width={140} align="right">Actions</TableCell></TableRow></TableHead>
+          <TableHead><TableRow><TableCell>Organization</TableCell><TableCell>Users</TableCell><TableCell>Videos</TableCell><TableCell>Interactive</TableCell><TableCell>Resources</TableCell><TableCell>Storage</TableCell><TableCell>Status</TableCell><TableCell>Created</TableCell><TableCell width={140} align="right">Actions</TableCell></TableRow></TableHead>
           <TableBody>
             {orgs.map((o) => (
               <TableRow key={o.id} hover>
@@ -66,6 +76,14 @@ export default function AdminOrganizationsPage() {
                 <TableCell>{o.counts.videos}</TableCell>
                 <TableCell>{o.counts.projects}</TableCell>
                 <TableCell>{o.counts.resources}</TableCell>
+                <TableCell>
+                  <Stack direction="row" alignItems="center" spacing={0.5}>
+                    <StorageBar dense used={o.storage.usedBytes} quota={o.storage.quotaMb == null ? null : o.storage.quotaMb * 1024 * 1024} />
+                    <Tooltip title="Change storage limit">
+                      <IconButton size="small" onClick={() => setQuota({ org: o, gb: o.storage.quotaMb == null ? '10' : String(+(o.storage.quotaMb / 1024).toFixed(2)), unlimited: o.storage.quotaMb == null })}><StorageIcon fontSize="small" /></IconButton>
+                    </Tooltip>
+                  </Stack>
+                </TableCell>
                 <TableCell>{o.suspended ? <Chip size="small" color="error" label="Suspended" /> : <Chip size="small" color="success" label="Active" />}</TableCell>
                 <TableCell>{new Date(o.createdAt).toLocaleDateString()}</TableCell>
                 <TableCell align="right">
@@ -81,7 +99,7 @@ export default function AdminOrganizationsPage() {
                 </TableCell>
               </TableRow>
             ))}
-            {!orgs.length && <TableRow><TableCell colSpan={8}><Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>No organizations found.</Typography></TableCell></TableRow>}
+            {!orgs.length && <TableRow><TableCell colSpan={9}><Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>No organizations found.</Typography></TableCell></TableRow>}
           </TableBody>
         </Table>
       </Card>
@@ -123,6 +141,23 @@ export default function AdminOrganizationsPage() {
           <Box sx={{ mt: 1 }}><Typography variant="caption" color="text.secondary">★ = platform super-admin. Manage individual users on the Users page.</Typography></Box>
         </DialogContent>
         <DialogActions><Button onClick={() => setDetail(null)}>Close</Button></DialogActions>
+      </Dialog>
+
+      {/* Storage limit */}
+      <Dialog open={!!quota} onClose={() => setQuota(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Storage limit<Typography variant="caption" color="text.secondary" display="block">{quota?.org.name}</Typography></DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            {quota && <StorageBar used={quota.org.storage.usedBytes} quota={quota.unlimited ? null : Number(quota.gb) * 1024 ** 3} />}
+            <FormControlLabel control={<Switch checked={quota?.unlimited ?? false} onChange={(e) => setQuota(quota && { ...quota, unlimited: e.target.checked })} />} label="Unlimited" />
+            {!quota?.unlimited && (
+              <TextField label="Limit" type="number" value={quota?.gb ?? ''} onChange={(e) => setQuota(quota && { ...quota, gb: e.target.value })}
+                InputProps={{ endAdornment: <InputAdornment position="end">GB</InputAdornment> }} inputProps={{ min: 0, step: 1 }}
+                helperText="Counts uploaded videos, their optimized versions and resources. Uploads that would go over it are refused." />
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setQuota(null)}>Cancel</Button><Button variant="contained" onClick={saveQuota} disabled={!quota?.unlimited && !(Number(quota?.gb) >= 0 && quota?.gb !== '')}>Save</Button></DialogActions>
       </Dialog>
 
       <ConfirmDialog open={!!del} title="Delete organization?"

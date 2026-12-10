@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma';
 import { ah, HttpError, notFound } from '../lib/errors';
 import { slugify, randomSlug } from '../lib/util';
 import { publicUser } from './auth';
+import { storageUsageByOrg } from '../lib/limits';
 
 /**
  * Platform super-admin console. Every route here is mounted behind
@@ -17,12 +18,13 @@ const roleEnum = z.enum(['OWNER', 'ADMIN', 'EDITOR', 'VIEWER']);
 
 const orgCounts = { select: { users: true, videos: true, projects: true, resources: true } } as const;
 type OrgWithCounts = {
-  id: string; name: string; slug: string; suspended: boolean; createdAt: Date; updatedAt: Date;
+  id: string; name: string; slug: string; suspended: boolean; storageQuotaMb: number | null; createdAt: Date; updatedAt: Date;
   _count: { users: number; videos: number; projects: number; resources: number };
 };
-const serializeOrg = (o: OrgWithCounts) => ({
+const serializeOrg = (o: OrgWithCounts, usedBytes = 0) => ({
   id: o.id, name: o.name, slug: o.slug, suspended: o.suspended, createdAt: o.createdAt, updatedAt: o.updatedAt,
   counts: { users: o._count.users, videos: o._count.videos, projects: o._count.projects, resources: o._count.resources },
+  storage: { usedBytes, quotaMb: o.storageQuotaMb },
 });
 
 // ---- Platform analytics -----------------------------------------------------
@@ -38,16 +40,16 @@ r.get('/stats', ah(async (_req, res) => {
     prisma.project.count({ where: { status: 'PUBLISHED' } }),
     prisma.resource.count(),
     prisma.analyticsEvent.count(),
-    prisma.video.aggregate({ _sum: { sizeBytes: true } }),
+    storageUsageByOrg(),
     prisma.organization.findMany({ orderBy: { createdAt: 'desc' }, take: 5, include: { _count: orgCounts } }),
   ]);
   res.json({
     totals: {
       organizations, suspended, activeOrganizations: organizations - suspended,
       users, superAdmins, videos, projects, published, resources, events,
-      storageBytes: Number(storage._sum.sizeBytes ?? 0),
+      storageBytes: [...storage.values()].reduce((a, b) => a + b, 0),
     },
-    recentOrganizations: recentOrgs.map(serializeOrg),
+    recentOrganizations: recentOrgs.map((o) => serializeOrg(o, storage.get(o.id))),
   });
 }));
 
@@ -58,8 +60,8 @@ r.get('/organizations', ah(async (req, res) => {
   const where = q.search
     ? { OR: [{ name: { contains: q.search, mode: 'insensitive' as const } }, { slug: { contains: q.search, mode: 'insensitive' as const } }] }
     : {};
-  const orgs = await prisma.organization.findMany({ where, orderBy: { createdAt: 'desc' }, include: { _count: orgCounts } });
-  res.json(orgs.map(serializeOrg));
+  const [orgs, usage] = await Promise.all([prisma.organization.findMany({ where, orderBy: { createdAt: 'desc' }, include: { _count: orgCounts } }), storageUsageByOrg()]);
+  res.json(orgs.map((o) => serializeOrg(o, usage.get(o.id))));
 }));
 
 r.get('/organizations/:id', ah(async (req, res) => {
@@ -68,7 +70,8 @@ r.get('/organizations/:id', ah(async (req, res) => {
     include: { _count: orgCounts, users: { orderBy: { createdAt: 'asc' } } },
   });
   if (!org) throw notFound('Organization');
-  res.json({ ...serializeOrg(org), users: org.users.map(publicUser) });
+  const usage = await storageUsageByOrg();
+  res.json({ ...serializeOrg(org, usage.get(org.id)), users: org.users.map(publicUser) });
 }));
 
 r.post('/organizations', ah(async (req, res) => {
@@ -96,12 +99,16 @@ r.post('/organizations', ah(async (req, res) => {
 }));
 
 r.put('/organizations/:id', ah(async (req, res) => {
-  const body = z.object({ name: z.string().min(1).optional(), suspended: z.boolean().optional() }).parse(req.body);
+  const body = z.object({
+    name: z.string().min(1).optional(), suspended: z.boolean().optional(),
+    /** MB; null = unlimited */
+    storageQuotaMb: z.number().int().min(0).max(100 * 1024 * 1024).nullable().optional(),
+  }).parse(req.body);
   const org = await prisma.organization.findUnique({ where: { id: req.params.id } });
   if (!org) throw notFound('Organization');
   if (body.suspended && org.id === req.user!.orgId) throw new HttpError(400, 'You cannot suspend your own organization');
   const updated = await prisma.organization.update({ where: { id: org.id }, data: body, include: { _count: orgCounts } });
-  res.json(serializeOrg(updated));
+  res.json(serializeOrg(updated, (await storageUsageByOrg()).get(org.id)));
 }));
 
 r.delete('/organizations/:id', ah(async (req, res) => {

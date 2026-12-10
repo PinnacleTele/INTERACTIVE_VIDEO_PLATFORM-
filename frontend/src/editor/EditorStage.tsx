@@ -1,5 +1,7 @@
 import { forwardRef, useMemo, useRef, useState } from 'react';
-import { Box } from '@mui/material';
+import { Box, Typography } from '@mui/material';
+import YouTubeMedia, { isYouTube } from '../interactive/youtube';
+import { RailCard, railShows } from '../interactive/InteractionRail';
 import type { Overlay, Video } from '../api/types';
 import { OverlayBox, PLAYER_CSS } from '../interactive/InteractivePlayer';
 import type { RenderCtx } from '../interactive/OverlayContent';
@@ -151,6 +153,38 @@ const EditorStage = forwardRef<HTMLVideoElement, Props>(function EditorStage({ v
   };
 
   const end = () => { drag.current = null; setGuides({ v: [], h: [] }); };
+
+  // YouTube: nothing may cover YouTube's player, so elements are previewed in the side panel viewers will see.
+  if (isYouTube(video)) {
+    const cards = visible.filter(railShows).sort((a, b) => a.start - b.start || a.zIndex - b.zIndex);
+    return (
+      <Box sx={(t) => ({ width: '100%', height: '100%', display: 'flex', gap: 2, p: 2.5, boxSizing: 'border-box', bgcolor: t.palette.mode === 'dark' ? '#12141b' : '#e8ebf2' })}>
+        <style>{PLAYER_CSS}</style>
+        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Box sx={{ position: 'relative', aspectRatio: `${video.width || 16} / ${video.height || 9}`, maxWidth: '100%', maxHeight: '100%', width: '100%', bgcolor: '#000', borderRadius: '4px', overflow: 'hidden', boxShadow: '0 10px 30px rgba(15,23,42,.25)' }}>
+            <YouTubeMedia ref={videoRef} videoId={video.externalId} {...onVideoEvents} />
+          </Box>
+        </Box>
+        <Box sx={(t) => ({ width: 340, flexShrink: 0, display: 'flex', flexDirection: 'column', bgcolor: '#161a1f', color: '#fff', borderRadius: 1, overflow: 'hidden', border: `1px solid ${t.palette.divider}` })}
+          onPointerDown={(e) => { if (e.target === e.currentTarget) dispatch(E.select({ id: null })); }}>
+          <Box sx={{ px: 1.5, py: 1, borderBottom: '1px solid #262b33' }}>
+            <Typography variant="subtitle2" fontWeight={700}>Side panel preview</Typography>
+            <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', lineHeight: 1.3 }}>
+              YouTube does not allow anything on top of its player, so viewers see these beside the video. Position does not apply; Height sets each card's height.
+            </Typography>
+          </Box>
+          <Box sx={{ flex: 1, overflow: 'auto', p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            {cards.map((o) => (
+              <RailCard key={o.id} o={o} ctx={ctx} time={time} selected={selected.includes(o.id)}
+                style={{ opacity: time < visibleWindow(o)[0] || time > visibleWindow(o)[1] || o.hidden ? 0.4 : 1 }}
+                onClick={() => dispatch(E.select({ id: o.id }))} />
+            ))}
+            {!cards.length && <Typography variant="body2" sx={{ opacity: 0.6, textAlign: 'center', mt: 3 }}>Nothing at this moment. Add a button, question or form at the playhead.</Typography>}
+          </Box>
+        </Box>
+      </Box>
+    );
+  }
 
   return (
     <Box sx={(t) => ({

@@ -32,6 +32,17 @@ services:
       STORAGE_DIR: /data/uploads
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-2048}
+      MAX_VIDEO_MINUTES: ${MAX_VIDEO_MINUTES:-30}
+      TRANSCODE: ${TRANSCODE:-true}
+      TMPDIR: /data/uploads/.tmp
+      # S3-compatible storage (set STORAGE_DRIVER=s3). See .env.example.
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+      CDN_BASE_URL: ${CDN_BASE_URL:-}
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@demo.com}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-admin123}
       SEED_ORG_NAME: ${SEED_ORG_NAME:-Demo Organization}
@@ -58,6 +69,21 @@ services:
     ports:
       - "${FRONTEND_PORT:-8088}:80"
 
+  # Optional local S3 for development: docker compose --profile s3 up -d (see .env.example)
+  minio:
+    image: minio/minio:latest
+    profiles: ["s3"]
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    volumes:
+      - miniodata:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
 volumes:
+  miniodata:
   pgdata:
   uploads:

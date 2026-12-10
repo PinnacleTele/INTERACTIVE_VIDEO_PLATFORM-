@@ -10,6 +10,14 @@ export interface Organization { id: string; name: string; slug: string; settings
 export interface OrgSummary {
   id: string; name: string; slug: string; suspended: boolean; createdAt: string; updatedAt: string;
   counts: { users: number; videos: number; projects: number; resources: number };
+  /** quotaMb null = unlimited */
+  storage: { usedBytes: number; quotaMb: number | null };
+}
+
+/** GET /organization/usage */
+export interface StorageLimits {
+  usage: { videos: number; renditions: number; resources: number; used: number };
+  quotaBytes: number | null; remainingBytes: number | null; maxUploadBytes: number; maxVideoSec: number | null;
 }
 export interface OrgDetail extends OrgSummary { users: User[] }
 export interface AdminUser extends User { organization: { id: string; name: string; slug: string; suspended: boolean } }
@@ -26,6 +34,12 @@ export interface Video {
   id: string; title: string; description: string; originalName: string; mimeType: string;
   sizeBytes: number; durationSec: number; width: number | null; height: number | null;
   tags: string[]; createdAt: string; updatedAt: string; url: string; thumbnailUrl: string | null;
+  /** playback choices, best first (converted 1080p / 720p and/or the original) */
+  sources?: { label: string; height: number; url: string }[];
+  originalUrl?: string;
+  processingStatus?: 'none' | 'queued' | 'processing' | 'ready' | 'failed'; processingError?: string | null;
+  /** 'youtube': plays in YouTube's player (externalId = YouTube video id); nothing is stored */
+  sourceType?: 'file' | 'youtube'; externalId?: string | null;
   uploadedBy?: { id: string; name: string }; _count?: { projects: number };
 }
 

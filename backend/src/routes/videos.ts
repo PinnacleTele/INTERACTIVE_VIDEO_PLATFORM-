@@ -8,14 +8,21 @@ import { requireRole } from '../middleware/auth';
 import { decodeDataUrl, effectiveMime, safeExt, upload } from '../lib/upload';
 import { storage } from '../storage';
 import { newId } from '../lib/util';
+import { assertCanStore, checkUploadSize } from '../lib/limits';
+import { config } from '../lib/config';
+import { enqueueConversion, playbackSources, probe, Rendition } from '../lib/transcode';
 
 const r = Router();
 const VIDEO_MIME = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg'];
 
+const youtubeWatchUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+
 export const serializeVideo = (v: Prisma.VideoGetPayload<{ include: { uploadedBy: true; _count: { select: { projects: true } } } }> | Prisma.VideoGetPayload<object>) => ({
   ...v,
-  url: storage.publicUrl(v.storageKey),
-  thumbnailUrl: v.thumbnailKey ? storage.publicUrl(v.thumbnailKey) : null,
+  ...(v.sourceType === 'youtube' && v.externalId
+    ? { url: youtubeWatchUrl(v.externalId), sources: [], originalUrl: youtubeWatchUrl(v.externalId) }
+    : playbackSources(v)),
+  thumbnailUrl: v.thumbnailKey ? storage.publicUrl(v.thumbnailKey) : v.externalThumbnailUrl ?? null,
   uploadedBy: 'uploadedBy' in v && v.uploadedBy ? { id: v.uploadedBy.id, name: v.uploadedBy.name } : undefined,
 });
 
@@ -44,7 +51,7 @@ r.get('/:id', ah(async (req, res) => {
   res.json(serializeVideo(v));
 }));
 
-r.post('/', requireRole('EDITOR'), upload.single('file'), ah(async (req, res) => {
+r.post('/', requireRole('EDITOR'), checkUploadSize, upload.single('file'), ah(async (req, res) => {
   const file = req.file;
   if (!file) throw new HttpError(400, 'No file uploaded (field "file")');
   file.mimetype = effectiveMime(file);
@@ -62,6 +69,19 @@ r.post('/', requireRole('EDITOR'), upload.single('file'), ah(async (req, res) =>
     thumbnail: z.string().optional(),
   }).parse(req.body);
   const orgId = req.user!.orgId;
+  // Check the real file: its size against the storage limit, its length against the maximum.
+  const info = await probe(file.path);
+  try {
+    if (!info) throw new HttpError(400, 'This file could not be read as a video.');
+    if (config.maxVideoMinutes > 0 && info.durationSec > config.maxVideoMinutes * 60 + 1) {
+      const len = `${Math.floor(info.durationSec / 60)}:${String(Math.round(info.durationSec % 60)).padStart(2, '0')}`;
+      throw new HttpError(400, `Video too long (${len}). The limit is ${config.maxVideoMinutes} minute${config.maxVideoMinutes === 1 ? '' : 's'}.`);
+    }
+    await assertCanStore(orgId, file.size);
+  } catch (e) {
+    await fsp.unlink(file.path).catch(() => undefined);
+    throw e;
+  }
   const id = newId();
   const stored = await storage.putFile(file.path, `${orgId}/videos/${id}${safeExt(file.originalname, '.mp4')}`, file.mimetype);
   let thumbnailKey: string | null = null;
@@ -72,9 +92,50 @@ r.post('/', requireRole('EDITOR'), upload.single('file'), ah(async (req, res) =>
       id, organizationId: orgId, uploadedById: req.user!.id,
       title: body.title?.trim() || file.originalname.replace(/\.[^.]+$/, ''),
       description: body.description ?? '', originalName: file.originalname, storageKey: stored.key, thumbnailKey,
-      mimeType: file.mimetype, sizeBytes: BigInt(stored.size), durationSec: body.durationSec ?? 0,
-      width: body.width, height: body.height,
+      mimeType: file.mimetype, sizeBytes: BigInt(stored.size), durationSec: info?.durationSec || body.durationSec || 0,
+      width: info?.width ?? body.width, height: info?.height ?? body.height,
+      processingStatus: config.transcode ? 'queued' : 'none',
       tags: body.tags ? body.tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
+    },
+  });
+  enqueueConversion(v.id);
+  res.status(201).json(serializeVideo(v));
+}));
+
+/** The id from any YouTube link: watch?v=, youtu.be/, shorts/, embed/, live/. */
+export function youtubeId(raw: string): { id: string; vertical: boolean } | null {
+  let u: URL;
+  try { u = new URL(/^https?:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`); } catch { return null; }
+  const host = u.hostname.replace(/^(www|m|music)\./, '');
+  const seg = u.pathname.split('/').filter(Boolean);
+  let id: string | null = null;
+  if (host === 'youtu.be') id = seg[0] ?? null;
+  else if (['youtube.com', 'youtube-nocookie.com'].includes(host)) id = u.searchParams.get('v') ?? (['embed', 'shorts', 'live', 'v'].includes(seg[0]) ? seg[1] : null);
+  return id && /^[\w-]{11}$/.test(id) ? { id, vertical: seg[0] === 'shorts' } : null;
+}
+
+/** Add a YouTube video by link. It plays in YouTube's own player; nothing is downloaded or stored. */
+r.post('/youtube', requireRole('EDITOR'), ah(async (req, res) => {
+  const body = z.object({ url: z.string().min(5), title: z.string().optional(), tags: z.array(z.string()).optional() }).parse(req.body);
+  const yt = youtubeId(body.url);
+  if (!yt) throw new HttpError(400, 'That is not a YouTube video link. Paste a link like https://youtu.be/… or https://www.youtube.com/watch?v=…');
+  // oEmbed only answers for public videos whose owner allows embedding.
+  const oe = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(youtubeWatchUrl(yt.id))}`).catch(() => null);
+  if (!oe || !oe.ok) throw new HttpError(400, 'This YouTube video cannot be used: it is private, removed, or its owner does not allow it to be embedded on other sites.');
+  const info = await oe.json() as { title?: string; author_name?: string };
+  // Length is not in oEmbed; read it from the public watch page (the editor can also set it).
+  let durationSec = 0;
+  try {
+    const page = await (await fetch(youtubeWatchUrl(yt.id), { headers: { 'Accept-Language': 'en' } })).text();
+    durationSec = Number(page.match(/"lengthSeconds":"(\d+)"/)?.[1] ?? 0);
+  } catch { /* keep 0 */ }
+  const v = await prisma.video.create({
+    data: {
+      id: newId(), organizationId: req.user!.orgId, uploadedById: req.user!.id,
+      title: body.title?.trim() || info.title || 'YouTube video', description: info.author_name ? `From YouTube: ${info.author_name}` : '',
+      originalName: youtubeWatchUrl(yt.id), storageKey: `youtube/${yt.id}`, mimeType: 'video/youtube', sizeBytes: BigInt(0),
+      durationSec, width: yt.vertical ? 1080 : 1920, height: yt.vertical ? 1920 : 1080, tags: body.tags ?? ['youtube'],
+      sourceType: 'youtube', externalId: yt.id, externalThumbnailUrl: `https://i.ytimg.com/vi/${yt.id}/hqdefault.jpg`, processingStatus: 'none',
     },
   });
   res.status(201).json(serializeVideo(v));
@@ -103,7 +164,8 @@ r.delete('/:id', requireRole('EDITOR'), ah(async (req, res) => {
   const v = await prisma.video.findFirst({ where: { id: req.params.id, organizationId: req.user!.orgId } });
   if (!v) throw notFound('Video');
   await prisma.video.delete({ where: { id: v.id } });
-  await storage.delete(v.storageKey);
+  if (v.sourceType !== 'youtube') await storage.delete(v.storageKey);
+  for (const x of (v.renditions as unknown as Rendition[]) ?? []) await storage.delete(x.key);
   if (v.thumbnailKey) await storage.delete(v.thumbnailKey);
   res.status(204).end();
 }));

@@ -36,10 +36,10 @@ r.get('/*', ah(async (req, res) => {
     res.status(206);
     res.setHeader('Content-Range', `bytes ${start}-${end}/${st.size}`);
     res.setHeader('Content-Length', String(end - start + 1));
-    storage.createReadStream(key, { start, end }).pipe(res);
+    (await storage.openRead(key, { start, end })).on('error', () => res.destroy()).pipe(res);
   } else {
     res.setHeader('Content-Length', String(st.size));
-    storage.createReadStream(key).pipe(res);
+    (await storage.openRead(key)).on('error', () => res.destroy()).pipe(res);
   }
 }));
 

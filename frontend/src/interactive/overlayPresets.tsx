@@ -125,6 +125,10 @@ export const MORE: OverlayPreset[] = [
   { id: 'wikipedia', type: 'wikipedia', label: 'Wikipedia', icon: <MenuBookIcon /> },
 ];
 
+/** "Engage & shop" tiles: one per engagement type, using the type's own defaults. */
+export const ENGAGE_IDS = ['wheel', 'scratch', 'coupon', 'countdown', 'carousel', 'variants', 'poll', 'rating', 'beforeAfter', 'contact', 'calendar', 'zoom'];
+MORE.push(...ENGAGE_IDS.map((id) => ({ id, type: id, label: TYPE_MAP[id].label, icon: TYPE_MAP[id].icon, description: TYPE_MAP[id].description })));
+
 export const PRESET_MAP: Record<string, OverlayPreset> = Object.fromEntries([...GALLERY, ...MORE].map((p) => [p.id, p]));
 
 /**

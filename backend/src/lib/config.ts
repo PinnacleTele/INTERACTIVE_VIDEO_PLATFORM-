@@ -11,14 +11,17 @@ export const config = {
   jwtSecret: req('JWT_SECRET', 'dev-secret-change-me'),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
   corsOrigin: process.env.CORS_ORIGIN ?? '*',
-  storageDriver: (process.env.STORAGE_DRIVER ?? 'local') as 'local' | 's3',
+  /** on Vercel: Vercel Blob storage and no video conversion (no ffmpeg, short-lived functions) */
+  onVercel: !!process.env.VERCEL,
+  storageDriver: (process.env.STORAGE_DRIVER ?? (process.env.VERCEL ? 'blob' : 'local')) as 'local' | 's3' | 'blob',
+  blobToken: process.env.BLOB_READ_WRITE_TOKEN ?? '',
   storageDir: process.env.STORAGE_DIR ?? '/data/uploads',
   publicBaseUrl: process.env.PUBLIC_BASE_URL ?? '',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 2048),
   /** longest video accepted, in minutes (0 = no limit) */
   maxVideoMinutes: Number(process.env.MAX_VIDEO_MINUTES ?? 30),
   /** convert uploads into 1080p / 720p versions for smooth playback */
-  transcode: (process.env.TRANSCODE ?? 'true') !== 'false',
+  transcode: (process.env.TRANSCODE ?? (process.env.VERCEL ? 'false' : 'true')) !== 'false',
   s3: {
     bucket: process.env.S3_BUCKET ?? '',
     region: process.env.S3_REGION ?? 'us-east-1',

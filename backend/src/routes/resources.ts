@@ -48,6 +48,30 @@ r.post('/upload', requireRole('EDITOR'), checkUploadSize, upload.single('file'),
   res.status(201).json(serialize(created));
 }));
 
+/** Record a file the browser uploaded straight to Blob storage (Vercel). */
+r.post('/from-blob', requireRole('EDITOR'), ah(async (req, res) => {
+  const body = z.object({ key: z.string().min(5), name: z.string().min(1).max(300), thumbnail: z.string().optional() }).parse(req.body);
+  const orgId = req.user!.orgId;
+  const m = /^([\w-]+)\/resources\/([\w-]{8,64})\.[a-z0-9]{1,6}$/.exec(body.key);
+  if (!m || m[1] !== orgId) throw new HttpError(403, 'Not your upload');
+  if (await prisma.resource.findFirst({ where: { storageKey: body.key } })) throw new HttpError(409, 'This upload is already in the library');
+  const st = await storage.stat(body.key) as { size: number; contentType?: string } | null;
+  if (!st) throw new HttpError(400, 'Upload not found in storage. Please upload the file again.');
+  const mime = st.contentType ?? 'application/octet-stream';
+  const type = typeFromMime(mime);
+  try {
+    if (!type) throw new HttpError(400, `Unsupported file type ${mime}`);
+    await assertCanStore(orgId, st.size);
+  } catch (e) { await storage.delete(body.key); throw e; }
+  const id = newId();
+  const thumb = decodeDataUrl(body.thumbnail);
+  const thumbnailKey = thumb ? (await storage.putBuffer(thumb.buf, `${orgId}/thumbs/r-${id}${thumb.ext}`, thumb.mime)).key : null;
+  const created = await prisma.resource.create({
+    data: { id, organizationId: orgId, type: type!, name: body.name, storageKey: body.key, thumbnailKey, mimeType: mime, sizeBytes: BigInt(st.size) },
+  });
+  res.status(201).json(serialize(created));
+}));
+
 const urlBody = z.object({
   type: z.string().min(1), name: z.string().min(1), url: z.string().optional(),
   attributes: z.record(z.any()).default({}), tags: z.array(z.string()).default([]),

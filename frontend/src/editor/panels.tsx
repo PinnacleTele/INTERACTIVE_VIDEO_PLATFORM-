@@ -13,7 +13,7 @@ import MyLocationIcon from '@mui/icons-material/MyLocation';
 import type { Annotation, Chapter, Overlay, Resource, Subtitle, Tag, VariableDef } from '../api/types';
 import { api, errorMessage } from '../api/client';
 import { ANNOTATION_TYPES, TYPE_MAP } from '../interactive/overlayTypes';
-import { GALLERY, MORE, OverlayPreset, overlayFromPreset } from '../interactive/overlayPresets';
+import { ENGAGE_IDS, GALLERY, MORE, OverlayPreset, overlayFromPreset } from '../interactive/overlayPresets';
 import { overlayFromResource, PRESET_MIME, RESOURCE_MIME, resourceOverlayType } from './addItems';
 import SearchIcon from '@mui/icons-material/Search';
 import { Cue, parseVTT, serializeVTT } from '../interactive/vtt';
@@ -29,6 +29,7 @@ import { VideoPicker } from '../pages/ProjectsPage';
 /** Each gallery section has its own color: the tile's icon sits on a soft badge of it. */
 const SECTIONS: { title: string; color: string; ids: string[] }[] = [
   { title: 'Interactive', color: '#6366f1', ids: ['hotspot', 'quiz', 'location', 'cursor', 'button', 'form'] },
+  { title: 'Engage & shop', color: '#e11d48', ids: ENGAGE_IDS },
   { title: 'Text & shapes', color: '#0ea5e9', ids: ['text', 'rectangle', 'roundedRectangle', 'circle', 'speechBubble', 'cloud', 'blockArrow'] },
   { title: 'Annotate', color: '#f97316', ids: ['arrow', 'curvedArrow', 'underline', 'freeform'] },
   { title: 'Data', color: '#10b981', ids: ['counter', 'barChart', 'lineChart', 'donutChart', 'progressRing'] },

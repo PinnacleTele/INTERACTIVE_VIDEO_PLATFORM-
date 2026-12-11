@@ -46,6 +46,8 @@ export default function WatchPage({ mode }: { mode: 'public' | 'embed' }) {
     if (['CLICK', 'QUIZ_ANSWER', 'BRANCH', 'INTERACTION', 'COMPLETE'].includes(type)) flush();
   }, [flush]);
 
+  const pollResults = useCallback((overlayId: string) => axios.get(`${API}/public/p/${slug}/poll/${encodeURIComponent(overlayId)}`).then((r) => r.data.counts as Record<string, number>), [slug]);
+
   const initialVars = useMemo(() => {
     const v: Record<string, string> = {};
     params.forEach((val, key) => { if (key.startsWith('var.')) v[key.slice(4)] = val; });
@@ -58,7 +60,7 @@ export default function WatchPage({ mode }: { mode: 'public' | 'embed' }) {
 
   return (
     <Box sx={{ height: '100vh', width: '100vw', bgcolor: '#000' }}>
-      <InteractivePlayer key={data.id} data={data} mode={mode} track={track} initialVars={initialVars}
+      <InteractivePlayer key={data.id} data={data} mode={mode} track={track} initialVars={initialVars} pollResults={pollResults}
         initialTime={params.get('t') ? Number(params.get('t')) : undefined}
         onBranch={(projectId, time) => {
           const link = data.links[projectId];

@@ -10,12 +10,14 @@
     "prisma:generate": "prisma generate",
     "migrate": "prisma migrate deploy",
     "seed": "node dist/seed.js",
-    "seed:demo": "node dist/seedDemo.js"
+    "seed:demo": "node dist/seedDemo.js",
+    "vercel-build": "prisma generate && DATABASE_URL=\"${DATABASE_URL_UNPOOLED:-$DATABASE_URL}\" prisma migrate deploy && DATABASE_URL=\"${DATABASE_URL_UNPOOLED:-$DATABASE_URL}\" tsx src/seed.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1188.0",
     "@aws-sdk/lib-storage": "^3.1188.0",
     "@prisma/client": "^5.22.0",
+    "@vercel/blob": "^1.1.1",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",

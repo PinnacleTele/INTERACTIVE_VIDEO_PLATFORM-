@@ -18,6 +18,18 @@ import BarChartIcon from '@mui/icons-material/BarChart';
 import MouseIcon from '@mui/icons-material/Mouse';
 import ExtensionIcon from '@mui/icons-material/Extension';
 import ContactMailIcon from '@mui/icons-material/ContactMail';
+import CasinoIcon from '@mui/icons-material/Casino';
+import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
+import LocalOfferIcon from '@mui/icons-material/LocalOffer';
+import TimerIcon from '@mui/icons-material/Timer';
+import ViewCarouselIcon from '@mui/icons-material/ViewCarousel';
+import PaletteIcon from '@mui/icons-material/Palette';
+import PollIcon from '@mui/icons-material/Poll';
+import StarRateIcon from '@mui/icons-material/StarRate';
+import CompareIcon from '@mui/icons-material/Compare';
+import WhatsAppIcon from '@mui/icons-material/WhatsApp';
+import EventIcon from '@mui/icons-material/Event';
+import ZoomInIcon from '@mui/icons-material/ZoomIn';
 import type { Overlay } from '../api/types';
 import { uid } from './utils';
 
@@ -315,6 +327,191 @@ export const OVERLAY_TYPES: OverlayTypeDef[] = [
     ],
   },
 ];
+
+
+/* ---------------- Engage & shop ---------------- */
+const VAR = (def: string, help = 'Stores the result so other overlays can show it ({name} in text) or use it in conditions. Leave empty for none.'): Field => ({ key: 'variable', label: 'Save result in variable', kind: 'text', help: `${help} Default: ${def}` });
+const LOOK: Field[] = [
+  { key: 'accentColor', label: 'Accent color', kind: 'color' },
+  { key: 'backgroundColor', label: 'Background', kind: 'color' },
+  { key: 'textColor', label: 'Text color', kind: 'color' },
+  { key: 'fontSize', label: 'Font size (% of video height)', kind: 'slider', min: 1.5, max: 8, step: 0.1 },
+];
+const CARD = { backgroundColor: '#ffffff', textColor: '#1f2937', fontSize: 3 };
+const ENGAGE_TYPES: OverlayTypeDef[] = [
+  {
+    type: 'wheel', label: 'Spin the wheel', category: 'Interactive', icon: <CasinoIcon />, description: 'Viewers spin a prize wheel and win one of the offers. Pauses until they spin.',
+    size: { width: 30, height: 62 }, pause: true,
+    defaults: { ...CARD, title: 'Spin & win!', segments: '10% OFF\nFree dessert\n5% OFF\nFree delivery\n15% OFF\nTry again', colors: '#f97316,#facc15,#22c55e,#06b6d4,#6366f1,#ec4899', accentColor: '#ef4444', spinLabel: 'SPIN', hint: 'Tap SPIN to try your luck', resultText: '🎉 You won {prize}!', variable: 'prize' },
+    fields: [
+      { key: 'title', label: 'Title', kind: 'text' },
+      { key: 'segments', label: 'Prizes (one per line)', kind: 'textarea', help: 'Add ": weight" to make one more or less likely, e.g. "Free dessert: 3" or "Try again: 0.5".' },
+      { key: 'colors', label: 'Slice colors (comma separated)', kind: 'text' },
+      { key: 'spinLabel', label: 'Spin button text', kind: 'text' },
+      { key: 'hint', label: 'Hint before spinning', kind: 'text' },
+      { key: 'resultText', label: 'Result text ({prize} = what they won)', kind: 'text' },
+      VAR('prize'), ...LOOK,
+    ],
+  },
+  {
+    type: 'scratch', label: 'Scratch card', category: 'Interactive', icon: <AutoFixHighIcon />, description: 'Viewers scratch with a finger or mouse to reveal a hidden offer. Pauses until revealed.',
+    size: { width: 34, height: 30 }, pause: true,
+    defaults: { ...CARD, prize: '<p><b style="font-size:1.6em">🎁 20% OFF</b></p><p>Code <b>SCRATCH20</b></p>', coverText: '✨ Scratch here ✨', coverColor: '#9ca3af', coverColor2: '#e5e7eb', coverTextColor: '#374151', revealAt: 50, variable: 'scratched', variableValue: 'yes' },
+    fields: [
+      { key: 'prize', label: 'Hidden content', kind: 'richtext' },
+      { key: 'coverText', label: 'Cover text', kind: 'text' },
+      { key: 'coverColor', label: 'Cover color', kind: 'color' },
+      { key: 'coverColor2', label: 'Cover shine color', kind: 'color' },
+      { key: 'coverTextColor', label: 'Cover text color', kind: 'color' },
+      { key: 'revealAt', label: 'Reveal fully after scratching (%)', kind: 'slider', min: 20, max: 90, step: 5 },
+      VAR('scratched'), { key: 'variableValue', label: 'Variable value when revealed', kind: 'text' },
+      { key: 'backgroundColor', label: 'Background', kind: 'color' }, { key: 'textColor', label: 'Text color', kind: 'color' },
+      { key: 'fontSize', label: 'Font size (% of video height)', kind: 'slider', min: 1.5, max: 8, step: 0.1 },
+    ],
+  },
+  {
+    type: 'coupon', label: 'Copy coupon', category: 'Interactive', icon: <LocalOfferIcon />, description: 'A coupon code viewers copy with one tap, with an optional Shop now link.',
+    size: { width: 40, height: 18 },
+    defaults: { ...CARD, label: 'Use code at checkout', code: 'SAVE20', note: '20% off your first order', copyLabel: 'Copy code', copiedLabel: 'Copied ✓', url: '', linkLabel: 'Shop now', accentColor: '#ea580c', variable: 'coupon' },
+    fields: [
+      { key: 'code', label: 'Coupon code', kind: 'text' },
+      { key: 'label', label: 'Text above the code', kind: 'text' },
+      { key: 'note', label: 'Small print', kind: 'text' },
+      { key: 'copyLabel', label: 'Copy button', kind: 'text' },
+      { key: 'copiedLabel', label: 'After copying', kind: 'text' },
+      { key: 'url', label: 'Shop link (optional)', kind: 'url' },
+      { key: 'linkLabel', label: 'Shop button', kind: 'text', when: (a) => !!a.url },
+      VAR('coupon'), ...LOOK,
+    ],
+  },
+  {
+    type: 'countdown', label: 'Countdown timer', category: 'Interactive', icon: <TimerIcon />, description: 'A ticking "offer ends in" timer for urgency.',
+    size: { width: 32, height: 22 },
+    defaults: { ...CARD, title: '⏰ Offer ends in', mode: 'timer', minutes: 10, deadline: '', seconds: 10, expiredText: 'Offer ended', accentColor: '#dc2626' },
+    fields: [
+      { key: 'title', label: 'Title', kind: 'text' },
+      { key: 'mode', label: 'Counts down', kind: 'select', options: [{ value: 'timer', label: 'Minutes from when the viewer sees it' }, { value: 'date', label: 'To a date and time' }, { value: 'video', label: 'Seconds of the video' }] },
+      { key: 'minutes', label: 'Minutes', kind: 'number', when: (a) => (a.mode ?? 'timer') === 'timer' },
+      { key: 'deadline', label: 'Ends at (YYYY-MM-DD HH:MM, viewer\'s time)', kind: 'text', when: (a) => a.mode === 'date' },
+      { key: 'seconds', label: 'Seconds', kind: 'number', when: (a) => a.mode === 'video' },
+      { key: 'expiredText', label: 'When it reaches zero', kind: 'text' },
+      ...LOOK,
+    ],
+  },
+  {
+    type: 'carousel', label: 'Product carousel', category: 'Interactive', icon: <ViewCarouselIcon />, description: 'Swipeable product or menu cards with Add to cart or Buy buttons.',
+    size: { width: 60, height: 46 },
+    defaults: { ...CARD, title: 'Shop the look', items: 'Classic Tee | ₹799 | 👕\nDenim Jacket | ₹2,499 | 🧥\nSneakers | ₹3,199 | 👟\nCap | ₹499 | 🧢', perView: 3, buttonMode: 'cart', buttonLabel: '', cartVariable: 'cart', accentColor: '#4f46e5', cardColor: '#f3f4f6' },
+    fields: [
+      { key: 'title', label: 'Title', kind: 'text' },
+      { key: 'items', label: 'Products (one per line)', kind: 'textarea', help: 'Name | Price | Image URL or emoji | Link (for Buy). Example: Classic Tee | ₹799 | https://…/tee.jpg | https://shop…' },
+      { key: 'perView', label: 'Cards visible at once', kind: 'slider', min: 1, max: 5, step: 1 },
+      { key: 'buttonMode', label: 'Button', kind: 'select', options: [{ value: 'cart', label: 'Add to cart (inside the video)' }, { value: 'link', label: 'Buy (opens the product link)' }] },
+      { key: 'buttonLabel', label: 'Button text (empty = "+ Add" / "Buy")', kind: 'text' },
+      { key: 'cartVariable', label: 'Cart variable', kind: 'text', help: 'Holds the added names (cart), how many (cartCount) and the total price (cartTotal). Show them with {cart}, {cartCount}, {cartTotal}.', when: (a) => a.buttonMode !== 'link' },
+      { key: 'cardColor', label: 'Card color', kind: 'color' },
+      ...LOOK,
+    ],
+  },
+  {
+    type: 'variants', label: 'Colour / variant picker', category: 'Interactive', icon: <PaletteIcon />, description: 'Viewers tap a shade or colour; the product picture changes to match.',
+    size: { width: 30, height: 50 },
+    defaults: { ...CARD, title: 'Pick your shade', options: 'Ruby Red | #b91c1c\nRose Nude | #d4a5a5\nBerry | #7e1d4f\nCoral | #f87171', hint: 'Tap a colour', selectedText: 'Selected: {variant}', accentColor: '#111827', variable: 'variant' },
+    fields: [
+      { key: 'title', label: 'Title', kind: 'text' },
+      { key: 'options', label: 'Options (one per line)', kind: 'textarea', help: 'Name | colour | image URL (optional; the picture changes when picked)' },
+      { key: 'hint', label: 'Hint before picking', kind: 'text' },
+      { key: 'selectedText', label: 'After picking ({variant} = name)', kind: 'text' },
+      VAR('variant'), ...LOOK,
+    ],
+  },
+  {
+    type: 'poll', label: 'Live poll', category: 'Interactive', icon: <PollIcon />, description: 'Viewers vote and then see what everyone voted. Pauses until they vote.',
+    size: { width: 38, height: 52 }, pause: true,
+    defaults: { ...CARD, question: 'Which one would you try first?', options: 'Option A\nOption B\nOption C', showResults: true, thankYou: 'Thanks for voting!', accentColor: '#7c3aed', variable: 'vote' },
+    fields: [
+      { key: 'question', label: 'Question', kind: 'text' },
+      { key: 'options', label: 'Options (one per line)', kind: 'textarea' },
+      { key: 'showResults', label: "Show everyone's results after voting", kind: 'switch' },
+      { key: 'thankYou', label: 'Thank-you text', kind: 'text' },
+      VAR('vote'), ...LOOK,
+    ],
+  },
+  {
+    type: 'rating', label: 'Star rating / emoji', category: 'Interactive', icon: <StarRateIcon />, description: 'Viewers rate with stars or react with an emoji. Saved in the statistics.',
+    size: { width: 34, height: 24 },
+    defaults: { ...CARD, question: 'How did you like it?', style: 'stars', max: 5, emojis: '😡 😕 😐 🙂 😍', thankYou: 'Thanks for your feedback!', accentColor: '#f59e0b', variable: 'rating' },
+    fields: [
+      { key: 'question', label: 'Question', kind: 'text' },
+      { key: 'style', label: 'Style', kind: 'select', options: [{ value: 'stars', label: 'Stars' }, { value: 'emoji', label: 'Emoji reactions' }] },
+      { key: 'max', label: 'Number of stars', kind: 'slider', min: 3, max: 10, step: 1, when: (a) => a.style !== 'emoji' },
+      { key: 'emojis', label: 'Emojis (space separated, worst to best)', kind: 'text', when: (a) => a.style === 'emoji' },
+      { key: 'thankYou', label: 'Thank-you text ({rating} = their answer)', kind: 'text' },
+      VAR('rating'), ...LOOK,
+    ],
+  },
+  {
+    type: 'beforeAfter', label: 'Before / after slider', category: 'Interactive', icon: <CompareIcon />, description: 'Viewers drag a line to compare two pictures.',
+    size: { width: 44, height: 50 },
+    defaults: { backgroundColor: '#000000', before: '', after: '', beforeLabel: 'Before', afterLabel: 'After', start: 50, fit: 'cover', fontSize: 2.6 },
+    fields: [
+      { key: 'before', label: 'Before image', kind: 'resource', resourceType: 'image' },
+      { key: 'after', label: 'After image', kind: 'resource', resourceType: 'image' },
+      { key: 'beforeLabel', label: 'Before label', kind: 'text' },
+      { key: 'afterLabel', label: 'After label', kind: 'text' },
+      { key: 'start', label: 'Line starts at (%)', kind: 'slider', min: 5, max: 95, step: 1 },
+      { key: 'fit', label: 'Fit', kind: 'select', options: ['cover', 'contain'] },
+      { key: 'fontSize', label: 'Label size (% of video height)', kind: 'slider', min: 1.5, max: 6, step: 0.1 },
+    ],
+  },
+  {
+    type: 'contact', label: 'WhatsApp / Call / Directions', category: 'Interactive', icon: <WhatsAppIcon />, description: 'One-tap buttons that open a WhatsApp chat, dial a number or open maps.',
+    size: { width: 56, height: 10 },
+    defaults: { whatsapp: '919999999999', whatsappText: 'Hi! I saw your video and would like to know more.', whatsappLabel: 'WhatsApp', phone: '+919999999999', phoneLabel: 'Call', address: 'Connaught Place, New Delhi', addressLabel: 'Directions', layout: 'row', brandColors: true, accentColor: '#111827', fontSize: 2.8, variable: '' },
+    fields: [
+      { key: 'whatsapp', label: 'WhatsApp number (with country code)', kind: 'text', help: 'Empty hides the button.' },
+      { key: 'whatsappText', label: 'Pre-filled message', kind: 'textarea', help: 'Can include variables, e.g. "I\'d like to order {cart}".' },
+      { key: 'whatsappLabel', label: 'WhatsApp button text', kind: 'text' },
+      { key: 'phone', label: 'Phone number', kind: 'text', help: 'Empty hides the button.' },
+      { key: 'phoneLabel', label: 'Call button text', kind: 'text' },
+      { key: 'address', label: 'Address or Google Maps link', kind: 'text', help: 'Empty hides the button.' },
+      { key: 'addressLabel', label: 'Directions button text', kind: 'text' },
+      { key: 'layout', label: 'Layout', kind: 'select', options: [{ value: 'row', label: 'Side by side' }, { value: 'column', label: 'Stacked' }] },
+      { key: 'brandColors', label: 'Brand colours (WhatsApp green, …)', kind: 'switch' },
+      { key: 'accentColor', label: 'Button color', kind: 'color', when: (a) => a.brandColors === false },
+      { key: 'fontSize', label: 'Font size (% of video height)', kind: 'slider', min: 1.5, max: 6, step: 0.1 },
+      VAR('(none)', 'Stores which button was tapped (whatsapp, call or directions).'),
+    ],
+  },
+  {
+    type: 'calendar', label: 'Add to calendar', category: 'Interactive', icon: <EventIcon />, description: 'Viewers save an event, sale or appointment to Google, Apple or Outlook calendar.',
+    size: { width: 44, height: 22 },
+    defaults: { ...CARD, eventTitle: 'Grand opening', start: '2027-01-15 18:00', durationMin: 120, location: 'Our store', details: 'See you there!', googleLabel: 'Google Calendar', icsLabel: 'Apple / Outlook', accentColor: '#2563eb' },
+    fields: [
+      { key: 'eventTitle', label: 'Event name', kind: 'text' },
+      { key: 'start', label: 'Starts (YYYY-MM-DD HH:MM)', kind: 'text' },
+      { key: 'durationMin', label: 'Length (minutes)', kind: 'number' },
+      { key: 'location', label: 'Location', kind: 'text' },
+      { key: 'details', label: 'Details', kind: 'textarea' },
+      { key: 'googleLabel', label: 'Google button', kind: 'text' },
+      { key: 'icsLabel', label: 'Apple / Outlook button', kind: 'text' },
+      ...LOOK,
+    ],
+  },
+  {
+    type: 'zoom', label: 'Tap to zoom', category: 'Interactive', icon: <ZoomInIcon />, description: 'A thumbnail or 🔍 badge that opens a large close-up of a product picture.',
+    size: { width: 16, height: 24 },
+    defaults: { src: '', caption: '', style: 'thumbnail', zoom: 2.5, accentColor: '#111827', fontSize: 2.6 },
+    fields: [
+      { key: 'src', label: 'Close-up image', kind: 'resource', resourceType: 'image' },
+      { key: 'caption', label: 'Caption', kind: 'text' },
+      { key: 'style', label: 'Shows as', kind: 'select', options: [{ value: 'thumbnail', label: 'Thumbnail with 🔍' }, { value: 'badge', label: 'Pulsing 🔍 badge (place it on the product)' }] },
+      { key: 'zoom', label: 'Magnify level', kind: 'slider', min: 1.5, max: 5, step: 0.5 },
+      { key: 'accentColor', label: 'Badge color', kind: 'color', when: (a) => a.style === 'badge' },
+    ],
+  },
+];
+OVERLAY_TYPES.push(...ENGAGE_TYPES);
 
 export const TYPE_MAP: Record<string, OverlayTypeDef> = Object.fromEntries(OVERLAY_TYPES.map((t) => [t.type, t]));
 

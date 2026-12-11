@@ -24,6 +24,7 @@ import YouTubeMedia, { isYouTube } from './youtube';
 import InteractionRail from './InteractionRail';
 import TouchAppIcon from '@mui/icons-material/TouchApp';
 import { useMediaQuery } from '@mui/material';
+import { ENGAGE_CSS } from './engage';
 
 export type TrackFn = (type: string, data?: { overlayId?: string | null; videoTime?: number; data?: Record<string, unknown> }) => void;
 
@@ -34,6 +35,8 @@ export interface InteractivePlayerProps {
   initialVars?: Variables;
   onBranch?: (projectId: string, time: number) => void;
   track?: TrackFn;
+  /** live poll totals (public player) */
+  pollResults?: (overlayId: string) => Promise<Record<string, number>>;
   height?: number | string;
 }
 
@@ -71,6 +74,7 @@ export function OverlayBox({ o, time, playing, ctx, onClick, extraStyle, childre
 
 export const PLAYER_CSS = `
 ${EMPHASIS_CSS}
+${ENGAGE_CSS}
 .ivp-stage { container-type: size; }
 .ivp-rich p { margin: 0 0 .3em } .ivp-rich p:last-child { margin: 0 } .ivp-rich a { color: inherit }
 .ivp-overlay:hover .ivp-hoverable { transform: scale(var(--ivp-hover-scale)); opacity: var(--ivp-hover-opacity); box-shadow: 0 0 0 2px var(--ivp-hover-border); background-color: var(--ivp-hover-bg) }
@@ -87,7 +91,7 @@ function useSessionId() {
   }, []);
 }
 
-export default function InteractivePlayer({ data, mode, initialTime, initialVars, onBranch, track, height }: InteractivePlayerProps) {
+export default function InteractivePlayer({ data, mode, initialTime, initialVars, onBranch, track, pollResults, height }: InteractivePlayerProps) {
   const s = data.settings;
   // YouTube videos play in YouTube's own player; interactive elements go in a panel beside it.
   const yt = isYouTube(data.video) ? data.video.externalId! : null;
@@ -288,7 +292,9 @@ export default function InteractivePlayer({ data, mode, initialTime, initialVars
     onActions: runActions,
     onQuiz: (o: Overlay, r: QuizResult) => t('QUIZ_ANSWER', { overlayId: o.id, data: { question: o.attributes.question, answers: r.answers, correct: r.correct, value: r.value } }),
     onForm: (o: Overlay, values: Record<string, string>) => t('INTERACTION', { overlayId: o.id, data: { kind: 'form', values } }),
-  }), [time, playing, vars, answered, runActions, t]);
+    onInteract: (o: Overlay, d: Record<string, unknown>) => t('INTERACTION', { overlayId: o.id, data: d }),
+    pollResults,
+  }), [time, playing, vars, answered, runActions, t, pollResults]);
 
   const onOverlayClick = (o: Overlay) => {
     if (!ACTIVE_CLICK.includes(o.type)) return;

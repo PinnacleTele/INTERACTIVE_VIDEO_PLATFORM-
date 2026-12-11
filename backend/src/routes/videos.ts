@@ -102,6 +102,50 @@ r.post('/', requireRole('EDITOR'), checkUploadSize, upload.single('file'), ah(as
   res.status(201).json(serializeVideo(v));
 }));
 
+/**
+ * Record a video the browser uploaded straight to Blob storage (Vercel). The file's real size and
+ * type come from storage; its length comes from the browser (no ffprobe on Vercel), checked against the limit.
+ */
+r.post('/from-blob', requireRole('EDITOR'), ah(async (req, res) => {
+  const body = z.object({
+    key: z.string().min(5), name: z.string().min(1).max(300),
+    title: z.string().optional(), description: z.string().optional(), tags: z.string().optional(), thumbnail: z.string().optional(),
+    durationSec: z.coerce.number().min(0), width: z.coerce.number().int().optional(), height: z.coerce.number().int().optional(),
+  }).parse(req.body);
+  const orgId = req.user!.orgId;
+  const m = /^([\w-]+)\/videos\/([\w-]{8,64})\.[a-z0-9]{1,6}$/.exec(body.key);
+  if (!m || m[1] !== orgId) throw new HttpError(403, 'Not your upload');
+  if (await prisma.video.findFirst({ where: { storageKey: body.key } })) throw new HttpError(409, 'This upload is already in the library');
+  const st = await storage.stat(body.key) as { size: number; contentType?: string } | null;
+  if (!st) throw new HttpError(400, 'Upload not found in storage. Please upload the file again.');
+  const mime = st.contentType && VIDEO_MIME.includes(st.contentType) ? st.contentType : null;
+  try {
+    if (!mime) throw new HttpError(400, `Unsupported video type ${st.contentType ?? ''}. Upload MP4 or WebM.`);
+    if (config.maxVideoMinutes > 0 && body.durationSec > config.maxVideoMinutes * 60 + 1) {
+      const len = `${Math.floor(body.durationSec / 60)}:${String(Math.round(body.durationSec % 60)).padStart(2, '0')}`;
+      throw new HttpError(400, `Video too long (${len}). The limit is ${config.maxVideoMinutes} minute${config.maxVideoMinutes === 1 ? '' : 's'}.`);
+    }
+    await assertCanStore(orgId, st.size);
+  } catch (e) {
+    await storage.delete(body.key);
+    throw e;
+  }
+  const id = newId();
+  let thumbnailKey: string | null = null;
+  const thumb = decodeDataUrl(body.thumbnail);
+  if (thumb) thumbnailKey = (await storage.putBuffer(thumb.buf, `${orgId}/thumbs/${id}${thumb.ext}`, thumb.mime)).key;
+  const v = await prisma.video.create({
+    data: {
+      id, organizationId: orgId, uploadedById: req.user!.id,
+      title: body.title?.trim() || body.name.replace(/\.[^.]+$/, ''), description: body.description ?? '', originalName: body.name,
+      storageKey: body.key, thumbnailKey, mimeType: mime!, sizeBytes: BigInt(st.size), durationSec: body.durationSec,
+      width: body.width, height: body.height, processingStatus: 'none',
+      tags: body.tags ? body.tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
+    },
+  });
+  res.status(201).json(serializeVideo(v));
+}));
+
 /** The id from any YouTube link: watch?v=, youtu.be/, shorts/, embed/, live/. */
 export function youtubeId(raw: string): { id: string; vertical: boolean } | null {
   let u: URL;

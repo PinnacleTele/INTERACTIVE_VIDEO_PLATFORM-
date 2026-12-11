@@ -33,6 +33,22 @@ r.get('/p/:slug', ah(async (req, res) => {
   });
 }));
 
+/** Live poll totals: one vote per viewer session (their latest choice), by option. */
+r.get('/p/:slug/poll/:overlayId', ah(async (req, res) => {
+  const p = await prisma.project.findUnique({ where: { publicSlug: req.params.slug }, select: { id: true, status: true } });
+  if (!p || p.status !== 'PUBLISHED') throw notFound('Interactive video');
+  const overlayId = String(req.params.overlayId).slice(0, 64);
+  const rows = await prisma.$queryRaw<{ option: string | null; n: bigint }[]>`
+    SELECT opt AS option, COUNT(*) AS n FROM (
+      SELECT DISTINCT ON ("sessionId") data->>'option' AS opt
+      FROM "AnalyticsEvent"
+      WHERE "projectId" = ${p.id} AND "overlayId" = ${overlayId} AND type = 'INTERACTION' AND data->>'kind' = 'poll'
+      ORDER BY "sessionId", "createdAt" DESC
+    ) v GROUP BY opt`;
+  res.set('Cache-Control', 'no-store');
+  res.json({ counts: Object.fromEntries(rows.filter((x) => x.option).map((x) => [x.option, Number(x.n)])) });
+}));
+
 const EVENT_TYPES = ['VIEW', 'PLAY', 'PROGRESS', 'COMPLETE', 'CLICK', 'INTERACTION', 'QUIZ_ANSWER', 'BRANCH'] as const;
 const hits = new Map<string, { n: number; t: number }>();
 

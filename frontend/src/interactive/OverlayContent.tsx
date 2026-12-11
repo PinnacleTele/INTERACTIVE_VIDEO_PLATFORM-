@@ -14,6 +14,7 @@ import { TYPE_MAP } from './overlayTypes';
 import { AnimPhase, presetDef, strokeProgress, textUnitStyle } from './animations';
 import { ARROW_DIRECTIONS, blockArrow, cloud, speechBubble } from './textShapes';
 import { matchAnswer, matchRating, useSpeechAnswer } from './voice';
+import { ENGAGE_RENDERERS } from './engage';
 
 export interface QuizResult {
   answers: string[];
@@ -34,6 +35,10 @@ export interface RenderCtx {
   /** A quiz or form that was answered stays answered while the player lives. */
   answered: Record<string, unknown>;
   setAnswered: (id: string, v: unknown) => void;
+  /** report an engagement interaction (wheel spin, poll vote, rating…) */
+  onInteract?: (o: Overlay, data: Record<string, unknown>) => void;
+  /** live poll totals for an overlay, by option (public player only) */
+  pollResults?: (overlayId: string) => Promise<Record<string, number>>;
 }
 
 /* ---------------- helpers ---------------- */
@@ -788,6 +793,9 @@ export default function OverlayContent({ o, ctx }: { o: Overlay; ctx: RenderCtx 
     case 'counter': return <CounterOverlay o={o} a={a} ctx={ctx} />;
     case 'chart': return <ChartOverlay o={o} a={a} ctx={ctx} />;
     case 'cursor': return <CursorOverlay o={o} a={a} ctx={ctx} />;
-    default: return <Placeholder text={`Unknown type: ${o.type}`} />;
+    default: {
+      const R = ENGAGE_RENDERERS[o.type];
+      return R ? <R o={o} a={a} ctx={ctx} /> : <Placeholder text={`Unknown type: ${o.type}`} />;
+    }
   }
 }

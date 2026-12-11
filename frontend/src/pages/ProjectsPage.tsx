@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Avatar, Box, Button, Card, CardActionArea, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton,
+  Autocomplete, Box, Button, Card, CardActionArea, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton,
   InputAdornment, ListItemIcon, ListItemText, Menu, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -26,22 +26,51 @@ import { useCan } from '../components/hooks';
 import { downloadText, formatTime } from '../interactive/utils';
 import ShareDialog from './ShareDialog';
 
+const Thumb = ({ v, w = 64 }: { v: Video; w?: number }) => (
+  <Box sx={{ width: w, aspectRatio: '16/9', flexShrink: 0, borderRadius: 1, overflow: 'hidden', bgcolor: 'grey.200', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    {v.thumbnailUrl
+      ? <img src={v.thumbnailUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      : <SmartDisplayIcon sx={{ fontSize: w / 3, color: 'text.disabled' }} />}
+  </Box>
+);
+
 export function VideoPicker({ value, onChange, label = 'Video' }: { value: string | null; onChange: (id: string | null, v?: Video) => void; label?: string }) {
-  const [videos, setVideos] = useState<Video[]>([]);
-  useEffect(() => { api.get('/videos', { params: { pageSize: 200 } }).then((r) => setVideos(r.data.items)); }, []);
+  const [videos, setVideos] = useState<Video[] | null>(null);
+  useEffect(() => { api.get('/videos', { params: { pageSize: 200 } }).then((r) => setVideos(r.data.items)).catch(() => setVideos([])); }, []);
+  const selected = videos?.find((v) => v.id === value) ?? null;
   return (
-    <TextField select label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value || null, videos.find((v) => v.id === e.target.value))} fullWidth
-      helperText={videos.length === 0 ? 'Upload a video in the Video Library first' : undefined}>
-      <MenuItem value="">— none —</MenuItem>
-      {videos.map((v) => (
-        <MenuItem key={v.id} value={v.id}>
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            <Avatar variant="rounded" src={v.thumbnailUrl ?? undefined} sx={{ width: 48, height: 28 }} />
-            <span>{v.title}</span><Typography variant="caption" color="text.secondary">{formatTime(v.durationSec)}</Typography>
-          </Stack>
-        </MenuItem>
-      ))}
-    </TextField>
+    <Autocomplete
+      options={videos ?? []}
+      loading={videos === null}
+      value={selected}
+      onChange={(_, v) => onChange(v?.id ?? null, v ?? undefined)}
+      getOptionLabel={(v) => v.title}
+      isOptionEqualToValue={(a, b) => a.id === b.id}
+      noOptionsText={videos?.length === 0 ? 'No videos yet. Upload one in the Video Library first.' : 'No video matches your search'}
+      fullWidth
+      ListboxProps={{ style: { maxHeight: 320 } }}
+      slotProps={{ paper: { elevation: 8, sx: { mt: 0.5, borderRadius: 2 } } }}
+      renderOption={(props, v) => {
+        const { key, ...rest } = props as typeof props & { key: string };
+        return (
+          <Box component="li" key={key} {...rest} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: '8px !important', px: '12px !important' }}>
+            <Thumb v={v} />
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography variant="body2" title={v.title} sx={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', lineHeight: 1.3 }}>{v.title}</Typography>
+              <Typography variant="caption" color="text.secondary">{formatTime(v.durationSec)}{v.width && v.height ? ` · ${v.width}×${v.height}` : ''}</Typography>
+            </Box>
+          </Box>
+        );
+      }}
+      renderInput={(params) => (
+        <TextField {...params} label={label} placeholder={selected ? undefined : 'Search your videos…'}
+          helperText={videos?.length === 0 ? 'Upload a video in the Video Library first' : 'Optional. You can also pick the video later in the editor.'}
+          InputProps={{
+            ...params.InputProps,
+            startAdornment: selected ? <InputAdornment position="start" sx={{ ml: 0.5 }}><Thumb v={selected} w={44} /></InputAdornment> : <InputAdornment position="start" sx={{ ml: 0.5 }}><SearchIcon fontSize="small" color="action" /></InputAdornment>,
+          }} />
+      )}
+    />
   );
 }
 

@@ -12,6 +12,7 @@ import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import YouTubeIcon from '@mui/icons-material/YouTube';
 import YouTubeMedia, { isYouTube } from '../interactive/youtube';
 import { api, errorMessage } from '../api/client';
+import { uploadToLibrary } from '../api/upload';
 import type { StorageLimits, Video } from '../api/types';
 import PageHeader from '../components/PageHeader';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -68,16 +69,10 @@ export function UploadDialog({ open, onClose, onUploaded }: { open: boolean; onC
       setItems((cur) => cur.map((x, k) => (k === i ? { ...x, status: 'uploading', error: undefined } : x)));
       try {
         const meta = it.meta ?? await probeVideo(it.file);
-        const fd = new FormData();
-        fd.append('title', it.title);
-        fd.append('durationSec', String(meta.duration || 0));
-        if (meta.width) fd.append('width', String(meta.width));
-        if (meta.height) fd.append('height', String(meta.height));
-        if (meta.thumbnail) fd.append('thumbnail', meta.thumbnail);
-        fd.append('file', it.file);
-        const { data } = await api.post('/videos', fd, {
-          onUploadProgress: (e) => setItems((cur) => cur.map((x, k) => (k === i ? { ...x, progress: e.total ? (e.loaded / e.total) * 100 : 0 } : x))),
-        });
+        const data = await uploadToLibrary<Video>('videos', it.file, {
+          title: it.title, name: it.file.name, durationSec: String(meta.duration || 0),
+          width: meta.width ? String(meta.width) : undefined, height: meta.height ? String(meta.height) : undefined, thumbnail: meta.thumbnail || undefined,
+        }, (pct) => setItems((cur) => cur.map((x, k) => (k === i ? { ...x, progress: pct } : x))));
         setItems((cur) => cur.map((x, k) => (k === i ? { ...x, status: 'done', progress: 100 } : x)));
         onUploaded(data);
       } catch (e) {
@@ -153,41 +148,6 @@ const YouTubeBox = ({ v, maxHeight }: { v: Video; maxHeight?: number }) => (
   </Box>
 );
 
-/** Add a video by YouTube link: nothing is downloaded; it plays in YouTube's player. */
-function AddYouTubeDialog({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (v: Video) => void }) {
-  const [url, setUrl] = useState('');
-  const [title, setTitle] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => { if (open) { setUrl(''); setTitle(''); setError(''); } }, [open]);
-  const add = async () => {
-    setBusy(true); setError('');
-    try { const { data } = await api.post('/videos/youtube', { url, title: title || undefined }); onAdded(data); onClose(); }
-    catch (e) { setError(errorMessage(e)); }
-    finally { setBusy(false); }
-  };
-  return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Add a YouTube video</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          <TextField label="YouTube link" placeholder="https://youtu.be/…" value={url} onChange={(e) => setUrl(e.target.value)} autoFocus fullWidth
-            error={!!error} helperText={error || 'Public videos whose owner allows embedding. Shorts work too.'} />
-          <TextField label="Title (optional)" placeholder="Uses the YouTube title" value={title} onChange={(e) => setTitle(e.target.value)} fullWidth />
-          <Typography variant="body2" color="text.secondary">
-            The video is not downloaded: it plays in YouTube's own player and uses none of your storage. YouTube does not allow anything on top of its
-            player, so your buttons, questions and forms appear in a panel beside the video (below it on phones).
-          </Typography>
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button variant="contained" startIcon={<YouTubeIcon />} onClick={add} disabled={busy || url.trim().length < 8}>{busy ? 'Adding…' : 'Add video'}</Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
-
 function EditVideoDialog({ video, onClose, onSaved }: { video: Video | null; onClose: () => void; onSaved: (v: Video) => void }) {
   const [f, setF] = useState({ title: '', description: '', tags: [] as string[] });
   const [thumb, setThumb] = useState<string | null>(null);
@@ -232,7 +192,6 @@ export default function VideoLibraryPage() {
   const [tag, setTag] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(params.get('upload') === '1');
   const [preview, setPreview] = useState<Video | null>(null);
-  const [ytOpen, setYtOpen] = useState(false);
   const [editing, setEditing] = useState<Video | null>(null);
   const [deleting, setDeleting] = useState<Video | null>(null);
   const [menu, setMenu] = useState<{ el: HTMLElement; v: Video } | null>(null);
@@ -263,7 +222,6 @@ export default function VideoLibraryPage() {
     <>
       <PageHeader title="Video Library" subtitle={`${total} video${total === 1 ? '' : 's'}`}
         actions={canEdit && <>
-          <Button variant="outlined" startIcon={<YouTubeIcon />} onClick={() => setYtOpen(true)}>Add from YouTube</Button>
           <Button variant="contained" startIcon={<CloudUploadIcon />} onClick={() => setUploadOpen(true)}>Upload</Button>
         </>} />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 3 }}>
@@ -338,7 +296,6 @@ export default function VideoLibraryPage() {
         </DialogContent>
       </Dialog>
 
-      <AddYouTubeDialog open={ytOpen} onClose={() => setYtOpen(false)} onAdded={(v) => { notify(`Added "${v.title}"`); load(); }} />
       <UploadDialog open={uploadOpen} onClose={() => { setUploadOpen(false); if (params.get('upload')) setParams({}); }} onUploaded={() => { notify('Upload complete'); load(); }} />
       <EditVideoDialog video={editing} onClose={() => setEditing(null)} onSaved={() => load()} />
       <ConfirmDialog open={!!deleting} title="Delete video?" message={`"${deleting?.title}" will be deleted. Interactive videos using it will lose their video.`} onConfirm={() => deleting && remove(deleting)} onClose={() => setDeleting(null)} />

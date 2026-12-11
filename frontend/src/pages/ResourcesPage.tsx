@@ -13,6 +13,7 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import MovieIcon from '@mui/icons-material/Movie';
 import LinkIcon from '@mui/icons-material/Link';
 import { api, errorMessage } from '../api/client';
+import { uploadToLibrary } from '../api/upload';
 import type { Resource } from '../api/types';
 import PageHeader from '../components/PageHeader';
 import { useNotify } from '../components/Notify';
@@ -26,13 +27,9 @@ const URL_TYPES = ['webpage', 'youtube', 'vimeo', 'embed', 'image', 'audio', 'vi
 export function useResourceUpload() {
   const [progress, setProgress] = useState<number | null>(null);
   const upload = async (file: File): Promise<Resource> => {
-    const fd = new FormData();
-    fd.append('name', file.name);
-    fd.append('file', file);
     setProgress(0);
     try {
-      const { data } = await api.post('/resources/upload', fd, { onUploadProgress: (e) => setProgress(e.total ? (e.loaded / e.total) * 100 : 0) });
-      return data;
+      return await uploadToLibrary<Resource>('resources', file, { name: file.name }, setProgress);
     } finally { setProgress(null); }
   };
   return { upload, progress };

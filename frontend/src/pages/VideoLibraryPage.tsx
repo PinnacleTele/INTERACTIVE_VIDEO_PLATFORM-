@@ -12,6 +12,7 @@ import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import YouTubeIcon from '@mui/icons-material/YouTube';
 import YouTubeMedia, { isYouTube } from '../interactive/youtube';
 import { api, errorMessage } from '../api/client';
+import { uploadToLibrary } from '../api/upload';
 import type { StorageLimits, Video } from '../api/types';
 import PageHeader from '../components/PageHeader';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -68,16 +69,10 @@ export function UploadDialog({ open, onClose, onUploaded }: { open: boolean; onC
       setItems((cur) => cur.map((x, k) => (k === i ? { ...x, status: 'uploading', error: undefined } : x)));
       try {
         const meta = it.meta ?? await probeVideo(it.file);
-        const fd = new FormData();
-        fd.append('title', it.title);
-        fd.append('durationSec', String(meta.duration || 0));
-        if (meta.width) fd.append('width', String(meta.width));
-        if (meta.height) fd.append('height', String(meta.height));
-        if (meta.thumbnail) fd.append('thumbnail', meta.thumbnail);
-        fd.append('file', it.file);
-        const { data } = await api.post('/videos', fd, {
-          onUploadProgress: (e) => setItems((cur) => cur.map((x, k) => (k === i ? { ...x, progress: e.total ? (e.loaded / e.total) * 100 : 0 } : x))),
-        });
+        const data = await uploadToLibrary<Video>('videos', it.file, {
+          title: it.title, name: it.file.name, durationSec: String(meta.duration || 0),
+          width: meta.width ? String(meta.width) : undefined, height: meta.height ? String(meta.height) : undefined, thumbnail: meta.thumbnail || undefined,
+        }, (pct) => setItems((cur) => cur.map((x, k) => (k === i ? { ...x, progress: pct } : x))));
         setItems((cur) => cur.map((x, k) => (k === i ? { ...x, status: 'done', progress: 100 } : x)));
         onUploaded(data);
       } catch (e) {
